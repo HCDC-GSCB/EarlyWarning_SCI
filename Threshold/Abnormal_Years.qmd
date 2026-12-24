@@ -1,13 +1,26 @@
 ---
-title: "Xác định năm có dịch - Lần 2"
+title: "Xác định năm bất thường"
 format:
   html:
     embed-resources: true
-    code-fold: true
+    code-fold: false
     code-summary: "Show code"
+    toc: true
+    number-sections: true
+    include-in-header: 
+      text: |
+        <style>
+          h1, h2, h3, h4, h5, h6, .toc-title {
+            color: black !important;
+          }
+        </style>
+  docx:
+    toc: true
+    number-sections: true
 execute:
   warning: false
   message: false
+  echo: false
 editor: 
   markdown: 
     wrap: 72
@@ -17,61 +30,82 @@ editor:
 source("functions.R")
 
 sxh_cases <- load_data("https://docs.google.com/spreadsheets/d/13_o7NAlfBjckO6PspzITbWhlkWbfp4eKkqYCa7Dvvgg/edit?usp=sharing", "ca")
+sxh_inp <- load_data("https://docs.google.com/spreadsheets/d/13_o7NAlfBjckO6PspzITbWhlkWbfp4eKkqYCa7Dvvgg/edit?usp=sharing", "noi")
+sxh_sev <- load_data("https://docs.google.com/spreadsheets/d/13_o7NAlfBjckO6PspzITbWhlkWbfp4eKkqYCa7Dvvgg/edit?usp=sharing", "nang")
+
 
 tcm_cases <- load_data("https://docs.google.com/spreadsheets/d/1jSAuGFUkcHBL5iie999qn7ClW2dTYB3AOSOaRwOBCGY/edit?usp=sharing", "ca")
+tcm_inp <- load_data("https://docs.google.com/spreadsheets/d/1jSAuGFUkcHBL5iie999qn7ClW2dTYB3AOSOaRwOBCGY/edit?usp=sharing", "noi")
+tcm_sev <- load_data("https://docs.google.com/spreadsheets/d/1jSAuGFUkcHBL5iie999qn7ClW2dTYB3AOSOaRwOBCGY/edit?usp=sharing", "nang")
+```
 
+```{r}
 df_ts_sxh <- prep_continuous_ts(sxh_cases, "Dengue")
 df_ts_tcm <- prep_continuous_ts(tcm_cases, "HFMD")
 df_ts_all <- bind_rows(df_ts_sxh, df_ts_tcm)
 ```
 
-## Các mô hình time-series
+```{r}
+df_sxh <- process_disease(sxh_cases, sxh_inp, sxh_sev, "Dengue")
+df_tcm <- process_disease(tcm_cases, tcm_inp, tcm_sev, "HFMD")
+df_all <- bind_rows(df_sxh, df_tcm)
+```
 
-### Mô hình Hồi quy Nhị thức âm (Negative Binomial Regression - NB)
+# Định nghĩa năm bất thường
 
-Trong dịch tễ học, dữ liệu số ca mắc theo tuần là dữ liệu dạng đếm. Mô
-hình Poisson thường được sử dụng, nhưng bị ràng buộc bởi giả định phương
-sai phải bằng giá trị trung bình. Thực tế, các bệnh truyền nhiễm này có
-hiện tượng phân tán quá mức, tức là phương sai lớn hơn rất nhiều so với
-trung bình. Do đó, mô hình Negative Binomial (NB) được sử dụng để khắc
-phục nhược điểm này bằng cách bổ sung một tham số phân tán giúp mô hình
-linh hoạt hơn.
+- Đa số các thuật toán xây dựng ngưỡng cảnh báo đều dựa vào baseline (dữ
+  liệu của các năm lịch sử - năm tham chiếu), do đó việc xác định một
+  năm bình thường trong bộ dữ liệu hồi cứu là rất quan trọng cho việc
+  lựa chọn baseline.
 
-Mô hình NB dự đoán giá trị kỳ vọng của số ca mắc $\mu_t = E[Y_t]$ tại
-thời điểm $t$ thông qua hàm liên kết logarit:
+- Sốt xuất huyết, tay chân miệng là các bệnh lưu hành, ca bệnh năm nào
+  cũng có và sẽ có tính chu kỳ, tính mùa đặc trưng. Nói cách khác, dữ
+  liệu trong 1 năm chu kỳ bình thường sẽ tuân theo một phân phối toán
+  học, nên phương sai sẽ khá nhỏ và không có sự khác biệt giữa các năm
+  có dữ liệu tương đồng nhau. Dựa trên giả thuyết đó, trong bộ dữ liệu
+  hồi cứu 10 năm (2016-2025) thì những năm nào có phân phối dữ liệu khác
+  biệt có ý nghĩa thống kê thì đó là những năm được gọi là bất thường.
+  Do đó, **năm bất thường** ở đây được định nghĩa là ***năm có số ca quá cao
+  hoặc số ca quá thấp so với diễn tiến lưu hành bình thường của bệnh qua
+  các năm***.
 
-$$\log(\mu_t) = \beta_0 + \beta_1 \cdot \text{Time\_Index}_t + \sum_{k=1}^{51} \gamma_k \cdot I(\text{Week}_t = k)$$
+- Vì dữ liệu ca bệnh là dữ liệu dạng số đếm, nên nhóm nghiên cứu áp dụng
+  3 mô hình Negative Binomial Regression, Generalized Additive Model và
+  Robust Seasonal and Trend decomposition using Loess để đánh giá toàn
+  diện phân phối dữ liệu của các năm.
 
-Trong đó:
+Dengue bị ảnh hưởng nhiều và phụ thuộc vào khí hậu, dịch chủ yếu xảy ra
+vào mùa mưa nên 1 năm chu kỳ sẽ tính từ tuần 16 năm nay đến tuần 15 năm
+sau. Để đánh giá năm bất thường, (1) Dùng toàn bộ 10 năm dữ liệu để fit
+ra toàn bộ Expected cases mà các mô hình học được; (2) Đánh giá trên
+từng năm, so sánh Actual cases và Expected cases.
 
-- $Y_t$: Số ca mắc thực tế tại tuần
+- Tính ***RMSE*** của từng năm.
 
-- $t$.$\text{Time\_Index}_t$: Biến thời gian tuyến tính đại diện cho xu
-  hướng dài hạn.
+$RMSE = \sqrt{\frac{1}{52} \sum_{i=1}^{52} (\text{Cases}_i - \text{Expected}_i)^2}$
 
-- $I(\text{Week}_t = k)$: Biến giả (dummy variable) đại diện cho tính
-  mùa vụ, nhận giá trị $1$ nếu tuần $t$ rơi vào tuần thứ $k$ trong năm,
-  ngược lại bằng $0$.
+- Tính RMSE trung vị (${RMSE}_m$) của 10 năm.
 
-- Phương sai của mô hình được định nghĩa là:
-  $Var(Y_t) = \mu_t + \frac{\mu_t^2}{\theta}$ (với $\theta$ là tham số
-  phân tán).
+- $RMSE > 1.5 * {RMSE}_m$ ==\> Có thể là năm bất thường.
 
-### Mô hình Generalized Additive Model (GAM):
+- Để loại trừ khả năng sai số lớn chỉ là do nhiễu ngẫu nhiên (hoặc do
+  một vài tuần đột biến lẻ tẻ), thuật toán chạy kiểm định phi tham số
+  Wilcoxon Signed-Rank trên 52 cặp dữ liệu của năm đó.
 
-Trong khi hồi quy tuyến tính truyền thống giả định mối quan hệ giữa các
-biến là một đường thẳng hoặc một hình thái cố định, GAM mô hình hóa các
-mối quan hệ phi tuyến tính (non-linear). GAM thay thế các hệ số hồi quy
-cố định bằng các hàm làm mượt nên sẽ có dạng đường cong. Trong dịch tễ
-học khi xu hướng dài hạn của bệnh không tăng hay giảm theo đường thẳng,
-mà sẽ dao động theo chu kỳ của bệnh.
+::: callout-warning
+Tuy nhiên, số ca bị chặn bởi ngưỡng dưới là 0 nhưng không có giới hạn
+trên, do đó nếu dùng chỉ số RMSE để đánh giá thì sẽ rất nhạy đối với
+những năm có đợt dịch bùng phát lớn, ngược lại sẽ không thể xác định
+được những năm có số ca quá nhỏ là năm bất thường.
+:::
 
-Mô hình GAM cho dữ liệu chuỗi thời gian đếm (sử dụng phân phối Negative
-Binomial):
+Do đó, để cân bằng sai số giữa trường hợp tăng từ 1.000 lên 10.000 hay
+giảm từ 1.000 xuống 100 thì nhóm đánh giá thêm ***Log-RMSE*** và
+***sMAPE***. Kết hợp 3 chỉ số để đánh giá xem một năm là năm bất thường.
 
-$$\log(\mu_t) = \beta_0 + f_1(\text{Time\_Index}_t) + f_2(\text{Week}_t)$$
+# Các mô hình đánh giá năm bất thường
 
-### Mô hình phân rã chuỗi thời gian Robust STL
+## Mô hình phân rã chuỗi thời gian Robust STL
 
 STL (Seasonal and Trend decomposition using Loess) là một thuật toán
 phân rã chuỗi thời gian sử dụng phương pháp hồi quy LOESS để bóc tách dữ
@@ -108,7 +142,8 @@ Dữ liệu gốc $Y_t$ được phân rã cộng tính: $$Y_t = T_t + S_t + R_t
   lại thì có w = 1.
 
 - Lặp lại từ bước tính $S_t$, bỏ qua những năm có w = 0, sẽ có $S_n$ và
-  $T_n$. Cuối cùng sẽ tính ra được $$\text{Expected} = T_{\text{new}} + S_{\text{new}}$$. 
+  $T_n$. Cuối cùng sẽ tính ra được
+  $$\text{Expected} = T_{\text{new}} + S_{\text{new}}$$.
 
 ```{r}
 #| label: m2-advanced-ensemble
@@ -295,53 +330,270 @@ res_m2 <- run_advanced_multimodel(df_ts_all)
 create_mega_table(res_m2$eval, "Dengue")
 ```
 
-Dengue bị ảnh hưởng nhiều và phụ thuộc vào khí hậu, dịch chủ yếu xảy ra
-vào mùa mưa nên 1 năm chu kỳ sẽ tính từ tuần 16 năm nay đến tuần 15 năm
-sau. Để đánh giá năm bất thường, (1) Dùng toàn bộ 10 năm dữ liệu để fit
-ra toàn bộ Expected cases mà các mô hình học được; (2) Đánh giá trên
-từng năm, so sánh Actual cases và Expected cases. Sử dụng RMSE và kiểm
-định Wilcoxon để đánh giá.
-
-- Tính RMSE của từng năm
-
-$RMSE = \sqrt{\frac{1}{52} \sum_{i=1}^{52} (\text{Cases}_i - \text{Expected}_i)^2}$
-
-- Tính RMSE trung vị (${RMSE}_m$) của 10 năm
-
-- $RMSE > 1.5 * {RMSE}_m$ ==\> Có thể là năm bất thường
-
-- Để loại trừ khả năng sai số lớn chỉ là do nhiễu ngẫu nhiên (hoặc do
-  một vài tuần đột biến lẻ tẻ), thuật toán chạy kiểm định phi tham số
-  Wilcoxon Signed-Rank trên 52 cặp dữ liệu của năm đó.
-
 Dengue năm 2022 có số ca tăng quá lớn, các mô hình như GAM, NB sẽ bị năm
 2022 này kéo xệch toàn bộ đường Expected cases của 10 năm và tăng phương
 sai của mô hình. Do đó, đợt bùng phát của 2018-2019, 2019-2020 được xem
 là bình thường. Ngược lại mô hình STL trượt dọc theo chuỗi thời gian
 liên tục và linh hoạt tách tính xu hướng ra khỏi tính mùa vụ, nên năm
 2022 sẽ không ảnh hưởng nhiều đến toàn bộ đường Expected cases của 10
-năm, dẫn đến kết quả phát hiện được các năm bất thường 2018-2019,
-2019-2020.
+năm, dẫn đến kết quả phát hiện được hầu hết các năm bất thường.
 
-Tuy nhiên, số ca bị chặn bởi ngưỡng dưới là 0 nhưng không có giới hạn
-trên, do đó nếu dùng chỉ số RMSE để đánh giá thì sẽ rất nhạy đối với
-những năm có đợt dịch bùng phát lớn, ngược lại sẽ không thể xác định
-được những năm có số ca quá nhỏ là năm bất thường (Ví dụ HFMD 2016,
-Dengue 2021-2022).
-
-Do đó, để cân bằng sai số giữa trường hợp tăng từ 1.000 lên 10.000 hay
-giảm từ 1.000 xuống 100 thì nhóm đánh giá thêm Log-RMSE và sMAPE
-Symmetric Mean Absolute Percentage Error. Kết hợp 3 chỉ số để đánh giá
-xem một năm là năm bất thường (số ca quá cao hay là số ca quá thấp).
-
-```{r fig.width=9, fig.height=5, fig.dpi=300}
+```{r fig.width=9, fig.height=7, fig.dpi=300}
 plot_elite_timeseries(res_m2$plot_data, "Dengue")
 ```
 
 ```{r}
-create_mega_table(res_m2$eval, "HFMD")
+# create_mega_table(res_m2$eval, "HFMD")
 ```
 
 ```{r fig.width=9, fig.height=5, fig.dpi=300}
-plot_elite_timeseries(res_m2$plot_data, "HFMD")
+# plot_elite_timeseries(res_m2$plot_data, "HFMD")
 ```
+
+## Mô hình Hồi quy Nhị thức âm (Negative Binomial Regression - NB)
+
+Trong dịch tễ học, dữ liệu số ca mắc theo tuần là dữ liệu dạng đếm. Mô
+hình Poisson thường được sử dụng, nhưng bị ràng buộc bởi giả định phương
+sai phải bằng giá trị trung bình. Thực tế, các bệnh truyền nhiễm này có
+hiện tượng phân tán quá mức, tức là phương sai lớn hơn rất nhiều so với
+trung bình. Do đó, mô hình Negative Binomial (NB) được sử dụng để khắc
+phục nhược điểm này bằng cách bổ sung một tham số phân tán giúp mô hình
+linh hoạt hơn.
+
+Mô hình NB dự đoán giá trị kỳ vọng của số ca mắc $\mu_t = E[Y_t]$ tại
+thời điểm $t$ thông qua hàm liên kết logarit:
+
+$$\log(\mu_t) = \beta_0 + \beta_1 \cdot \text{Time\_Index}_t + \sum_{k=1}^{52} \gamma_k \cdot I(\text{Week}_t = k)$$
+
+Trong đó:
+
+- $Y_t$: Số ca mắc thực tế tại tuần
+
+- $t$.$\text{Time\_Index}_t$: Biến thời gian tuyến tính đại diện cho xu
+  hướng dài hạn.
+
+- $I(\text{Week}_t = k)$: Biến giả (dummy variable) đại diện cho tính
+  mùa vụ, nhận giá trị $1$ nếu tuần $t$ rơi vào tuần thứ $k$ trong năm,
+  ngược lại bằng $0$.
+
+- Phương sai của mô hình được định nghĩa là:
+  $Var(Y_t) = \mu_t + \frac{\mu_t^2}{\theta}$ (với $\theta$ là tham số
+  phân tán).
+
+## Mô hình Generalized Additive Model (GAM):
+
+Trong khi hồi quy tuyến tính truyền thống giả định mối quan hệ giữa các
+biến là một đường thẳng hoặc một hình thái cố định, GAM mô hình hóa các
+mối quan hệ phi tuyến tính (non-linear). GAM thay thế các hệ số hồi quy
+cố định bằng các hàm làm mượt nên sẽ có dạng đường cong. Trong dịch tễ
+học khi xu hướng dài hạn của bệnh không tăng hay giảm theo đường thẳng,
+mà sẽ dao động theo chu kỳ của bệnh.
+
+Mô hình GAM cho dữ liệu chuỗi thời gian đếm:
+
+$$\log(\mu_t) = \beta_0 + f_1(\text{Time\_Index}_t) + f_2(\text{Week}_t)$$
+
+## Mô hình học máy K-means Clustering
+
+Thay vì xem riêng lẻ từng features, thuật toán K-Means Clustering sẽ xem tác động của cả 3 features trên 1 chiều không gian đa chiều. 
+
+Đầu tiên thuật toán sẽ tạo ra 2 tâm (A và B). với giá trị ngẫu nhiên trong phạm vi của dữ liệu. Tiếp theo sẽ tính khoảng cách từ từng điểm dữ liệu đến mỗi tâm, khoảng cách đến tâm nào ngắn hơn sẽ gom về cụm của tâm đó, nghĩa là sẽ có 2 cụm A và B. Sau đó, sẽ cập nhật lại tâm mới bằng cách sử dụng trung bình cộng của tất cả điểm dữ liệu thuộc cụm đó. Sẽ lặp lại các bước trên đến khi 2 tâm không còn thay đổi nữa sẽ chốt 2 cụm A và B.
+
+Trong bài toán này, dữ liệu từ 2016 - 2025 (10 năm) sẽ được chia thành 2 cụm (năm dịch và năm bình thường) dựa trên cả 3 features (Total cases, Peak cases, Max Acel)
+
+Kết quả cho thấy, đối với Dengue (2018,2019,2022) là các năm dịch cùng 1 cụm có sự bất thường về cả 3 feature Total cases, Peak cases và Max Acel. Tương tự đối với HFMD thì các năm như 2018,2023 được xem là 1 cụm các năm dịch được phát hiện.
+
+```{r}
+run_kmeans <- function(df) {
+  df_scaled <- scale(df %>% dplyr::select(Total_Cases, Peak_Cases, Max_Accel))
+  set.seed(42)
+  km <- kmeans(df_scaled, centers = 2, nstart = 25)
+  df$Cluster <- km$cluster
+  mean_c <- df %>% group_by(Cluster) %>% summarise(m = mean(Total_Cases))
+  epi_id <- mean_c$Cluster[which.max(mean_c$m)]
+  df %>% mutate(Status = ifelse(Cluster == epi_id, "Epidemic years", "Endemic years"))
+}
+
+df_c3 <- bind_rows(run_kmeans(df_sxh), run_kmeans(df_tcm))
+
+df_c3_wide <- df_c3 %>% filter(Disease == "Dengue") %>%
+  dplyr::select(Year, Status, Total_Cases, Peak_Cases, Max_Accel) %>%
+  left_join(
+    df_c3 %>% filter(Disease == "HFMD") %>%
+    dplyr::select(Year, Status, Total_Cases, Peak_Cases, Max_Accel),
+    by = "Year", suffix = c("_SXH", "_TCM")
+  ) %>% arrange(Year)
+
+tbl_c3 <- df_c3_wide %>% 
+  gt() %>% 
+  tab_spanner(label = md("**Dengue**"), columns = ends_with("_SXH")) %>% 
+  tab_spanner(label = md("**HFMD**"), columns = ends_with("_TCM")) %>% 
+  cols_label(
+    Status_SXH = "Status", Total_Cases_SXH = "Total cases", Peak_Cases_SXH = "Peak cases", Max_Accel_SXH = "Max Accel",
+    Status_TCM = "Status", Total_Cases_TCM = "Total cases", Peak_Cases_TCM = "Peak cases", Max_Accel_TCM = "Max Accel"
+  )
+
+tbl_c3
+```
+
+```{r fig.width=9, fig.height=5, fig.dpi=300}
+# Convex Hull data
+hull_c3 <- df_c3 %>% group_by(Disease, Status) %>% slice(chull(Total_Cases, Peak_Cases))
+
+plot_c3_kmeans <- ggplot(df_c3, aes(x = Total_Cases, y = Peak_Cases)) +
+  geom_polygon(data = hull_c3, aes(fill = Status, color = Status), alpha = 0.15, show.legend = FALSE) +
+  geom_point(aes(color = Status, size = Max_Accel), alpha = 0.9) +
+  geom_text_repel(aes(label = Year, color = Status), size = 5, fontface = "bold", show.legend = FALSE) +
+  facet_wrap(~ Disease, scales = "free") +
+  scale_color_manual(values = c("Epidemic years" = "#E63946", "Endemic years" = "#2A9D8F")) +
+  scale_fill_manual(values = c("Epidemic years" = "#E63946", "Endemic years" = "#2A9D8F")) +
+  labs(title = "", x = "Total cases", y = "Peak cases", size = "Max Acel", color = "") +
+  theme_hcdc_report() + 
+  theme(legend.position = "right") +
+  
+  guides(
+    size = guide_legend(position = "bottom"),
+    color = guide_legend(position = "right")
+  )
+
+plot_c3_kmeans
+```
+
+## Mô hình học máy Isolate Forest
+
+Khác với thuật toán K-Means Clustering tìm cách gom nhóm các năm có tính chất giống nhau dựa trên khoảng cách, thuật toán Isolation Forest lại tập trung đi tìm sự dị biệt (anomalies) bằng cách chia cắt không gian dữ liệu đa chiều.
+
+Đầu tiên, thuật toán sẽ xây dựng một Decision tree bằng cách chọn ngẫu nhiên 1 trong 3 features và tạo ra một nhát cắt ngẫu nhiên để chia đôi dữ liệu (Yes/No). Ở những nhát cắt tiếp theo, thuật toán vẫn tiếp tục chọn ngẫu nhiên 1 trong cả 3 features (có thể lặp lại feature đã cắt trước đó). Quá trình chẻ nhánh này diễn ra liên tục cho đến khi mỗi điểm dữ liệu (từng năm) đều bị cô lập vào một ô riêng biệt. Vì các năm có tính chất bất thường nên sẽ bị cô lập rất nhanh chỉ sau một vài nhát cắt. Ngược lại, các năm bình thường có tính chất gần như nhau nên phải tốn rất nhiều nhát cắt mới chia tách được. Thuật toán sẽ lặp lại quá trình này trên hàng trăm cây khác nhau, lấy trung bình độ sâu của số nhát cắt và quy đổi thành điểm dị biệt (Anomaly Score) từ 0 đến 1.
+
+Trong bài toán này, dữ liệu 10 năm (2016 - 2025) cũng được đánh giá mức độ dị biệt dựa trên sự kết hợp của 3 features (Total cases, Peak cases, Max Acel). Năm nào có Anomaly Score vượt ngưỡng 0.5 sẽ được cảnh báo mức độ dị thường.
+
+```{r}
+run_iso <- function(df) {
+  model <- isolation.forest(df %>% dplyr::select(Total_Cases, Peak_Cases, Max_Accel), ntrees = 100, seed = 123)
+  df$Anomaly_Score <- predict(model, df %>% dplyr::select(Total_Cases, Peak_Cases, Max_Accel))
+  df$Iso_Status <- ifelse(df$Anomaly_Score >= 0.5, "Epidemic years", "Endemic years")
+  list(data = df, model = model)
+}
+
+iso_sxh <- run_iso(df_sxh)
+iso_tcm <- run_iso(df_tcm)
+df_c4 <- bind_rows(iso_sxh$data, iso_tcm$data)
+
+df_c4_wide <- df_c4 %>% filter(Disease == "Dengue") %>%
+  dplyr::select(Year, Anomaly_Score, Iso_Status) %>%
+  left_join(
+    df_c4 %>% filter(Disease == "HFMD") %>%
+    dplyr::select(Year, Anomaly_Score, Iso_Status),
+    by = "Year", suffix = c("_SXH", "_TCM")
+  ) %>% arrange(Year)
+
+tbl_c4 <- df_c4_wide %>% 
+  gt() %>% 
+  tab_spanner(label = md("**Dengue**"), columns = ends_with("_SXH")) %>% 
+  tab_spanner(label = md("**HFMD**"), columns = ends_with("_TCM")) %>% 
+  cols_label(
+    Anomaly_Score_SXH = "Score", Iso_Status_SXH = "Status",
+    Anomaly_Score_TCM = "Score", Iso_Status_TCM = "Status"
+  ) %>% 
+  fmt_number(columns = starts_with("Anomaly_Score"), decimals = 3)
+
+tbl_c4
+```
+
+```{r fig.width=9, fig.height=5, fig.dpi=300}
+create_grid <- function(df, model, dis_name) {
+  g_x <- seq(min(df$Total_Cases)*0.8, max(df$Total_Cases)*1.1, length.out=150)
+  g_y <- seq(min(df$Peak_Cases)*0.8, max(df$Peak_Cases)*1.1, length.out=150)
+  grid <- expand.grid(Total_Cases = g_x, Peak_Cases = g_y)
+  grid$Max_Accel <- median(df$Max_Accel)
+  grid$Grid_Score <- predict(model, grid)
+  grid$Disease <- dis_name
+  return(grid)
+}
+
+grid_all <- bind_rows(
+  create_grid(iso_sxh$data, iso_sxh$model, "Dengue"),
+  create_grid(iso_tcm$data, iso_tcm$model, "HFMD")
+)
+
+plot_c4_contour <- ggplot() +
+  geom_raster(data = grid_all, aes(x = Total_Cases, y = Peak_Cases, fill = Grid_Score), alpha = 0.85) +
+  geom_contour(data = grid_all, aes(x = Total_Cases, y = Peak_Cases, z = Grid_Score), breaks = c(0.5), color = "white", linetype = "dashed", size = 1) +
+  scale_fill_gradient2(low = "#457B9D", mid = "#f8f9fa", high = "#fca311", midpoint = 0.5, name = "Anomaly Score") +
+  geom_point(data = df_c4, aes(x = Total_Cases, y = Peak_Cases, size = Max_Accel, color = Iso_Status), shape = 19, alpha = 0.9) +
+  geom_text_repel(data = df_c4, aes(x = Total_Cases, y = Peak_Cases, label = Year, color = Iso_Status), size = 5, fontface = "bold", show.legend = FALSE) +
+  scale_color_manual(values = c("Epidemic years" = "#E63946", "Endemic years" = "#1D3557")) +
+  facet_wrap(~ Disease, scales = "free") +
+  labs(title = "", x = "Total cases", y = "Peak cases", size = "Max Acel", color = "") +
+  theme_hcdc_report() + 
+  theme(legend.position = "right") +
+
+  guides(
+    size = guide_legend(position = "bottom"),
+    color = guide_legend(position = "right"),
+    fill = guide_colorbar(position = "right")
+  )
+
+plot_c4_contour
+```
+
+```{r fig.width=9, fig.height=5, fig.dpi=300}
+plot_c4_bar <- ggplot(df_c4, aes(x = Anomaly_Score, y = as.factor(Year), fill = Iso_Status)) +
+  geom_col(color = "black", width = 0.7) +
+  geom_vline(xintercept = 0.5, linetype = "dashed", color = "red", linewidth = 1) +
+  geom_text(aes(label = round(Anomaly_Score, 3)), hjust = -0.2, size = 4, color = "black") +
+  scale_fill_manual(values = c("Epidemic years" = "#E63946", "Endemic years" = "#A8DADC")) +
+  scale_x_continuous(limits = c(0, max(df_c4$Anomaly_Score) * 1.2)) +
+  facet_wrap(~ Disease, scales = "free_y") +
+  labs(title = "", x = "Anomaly Score", y = "Years", fill = "") +
+  theme_hcdc_report() +
+  theme(legend.position = "right")
+
+plot_c4_bar
+```
+
+## Tóm tắt và lựa chọn mô hình
+
+Để xác định chính xác các năm bất thường làm cơ sở xây dựng ngưỡng cảnh báo, 5 mô hình thuộc 2 nhóm phương pháp (Phân tích chuỗi thời gian và Học máy đa chiều) đã được áp dụng và đánh giá. Bảng dưới đây tóm tắt các đặc điểm cốt lõi, ưu nhược điểm và kết luận lựa chọn cho từng phương pháp:
+
+| Mô hình | Nhóm phương pháp | Cơ chế hoạt động chính | Ưu điểm | Hạn chế | Quyết định |
+|:---|:---|:---|:---|:---|:---|
+| **Robust STL** | Phân rã chuỗi thời gian | Bóc tách dữ liệu thành *Xu hướng, Mùa vụ* và *Phần dư*. Khử nhiễu bằng cách tự động hạ trọng số (weight ≈ 0) đối với các giá trị dị biệt. | Không bị kéo xệch bởi các đợt dịch lớn. Bám sát chuỗi thời gian liên tục và tách biệt rõ tính mùa vụ. | Cần thiết lập tham số độ rộng cửa sổ (window size) phù hợp cho từng bệnh. | **Lựa chọn làm mô hình chính** |
+| **Negative Binomial (NB)** | Hồi quy tham số | Hồi quy tuyến tính có bổ sung tham số phân tán $\theta$ để xử lý hiện tượng phương sai lớn của dữ liệu dạng đếm. | Có cơ sở thống kê vững chắc, rất phù hợp với đặc thù dữ liệu đếm số ca bệnh. | Đường kỳ vọng dễ bị kéo lệch mạnh bởi các năm có số ca quá lớn. | Không lựa chọn |
+| **GAM** | Hồi quy phi tuyến | Sử dụng các hàm làm mượt để bám theo các dao động dạng đường cong của chu kỳ bệnh. | Linh hoạt hơn NB, mô hình hóa tốt các đường cong xu hướng phức tạp của bệnh truyền nhiễm. | Tương tự NB, phương sai của mô hình vẫn bị tăng vọt và lệch chuẩn khi gặp các đợt bùng phát. | Không lựa chọn |
+| **K-Means Clustering** | Học máy phân cụm | Gom nhóm dữ liệu (năm bất thường vs bình thường) dựa trên khoảng cách của 3 đặc trưng: *Total cases, Peak cases, Max Accel*. | Đánh giá toàn diện sự bất thường trên không gian đa chiều, không chỉ phụ thuộc vào tổng số ca. | Đòi hỏi kích thước mẫu (số năm) đủ lớn để tối ưu hóa tâm cụm một cách ổn định. | Cần thêm dữ liệu |
+| **Isolation Forest** | Học máy phát hiện dị thường | Xây dựng cây quyết định ngẫu nhiên các đặc trưng để cô lập các năm có tính chất dị biệt. | Rất nhạy bén trong việc phát hiện dị biệt (outliers). | Tính ổn định không cao trên bộ dữ liệu hồi cứu ngắn hạn. | Cần thêm dữ liệu |
+
+Dựa trên quá trình đánh giá, **mô hình Robust STL** được lựa chọn làm công cụ định lượng để xác định năm bất thường. Điểm mấu chốt của quyết định này nằm ở tính năng *Robustness* của thuật toán; nó cho phép STL trượt dọc theo dữ liệu và gạt bỏ hoàn toàn ảnh hưởng của các đợt bùng phát cực đoan (ví dụ năm 2022 của Dengue) lên đường cơ sở kỳ vọng chung của 10 năm. Điều này khắc phục được nhược điểm của các mô hình khấc.
+
+Mặt khác, đối với hai thuật toán Học máy (K-Means và Isolation Forest), mặc dù cả hai đều cho thấy khả năng gom cụm và phát hiện năm dịch rất sắc bén trên không gian đa chiều, nhưng hạn chế lớn nhất hiện tại là kích thước mẫu. Với bộ dữ liệu hồi cứu chỉ kéo dài 10 năm (tương đương 10 điểm dữ liệu tổng hợp cho mỗi bệnh), hệ thống chưa có đủ lịch sử để thuật toán Machine Learning phát huy tối đa tính ổn định và tính khái quát. Do đó, các thuật toán Học máy sẽ là hướng mở rộng tiềm năng và có thể được tích hợp trong tương lai khi hệ thống giám sát tích lũy được bộ dữ liệu dài hạn hơn.
+
+# Khung xây dựng ngưỡng cảnh báo
+
+```{mermaid}
+%%| label: fig-readable-mermaid
+
+%%{init: {'themeVariables': {'fontSize': '18px'}, 'flowchart': {'nodeSpacing': 35, 'rankSpacing': 40, 'padding': 12}}}%%
+flowchart TD
+    S1["<b>STAGE 1: Annual Retrospective Re-Evaluation</b><br/>Append completed Year <i>T-1</i> to Historical Dataset → Run Robust STL"]
+
+    S2_YES["<b>STAGE 2A: If Year T-1 is NORMAL</b><br/>• <b>Add</b> newest Year <i>T-1</i> to baseline<br/>• <b>Drop</b> oldest normal reference year"]
+    
+    S2_NO["<b>STAGE 2B: If Year T-1 is ABNORMAL</b><br/>• <b>Exclude</b> abnormal Year <i>T-1</i> (High/Low)<br/>• <b>Retain</b> previous 5 normal reference years"]
+
+    S3["<b>STAGE 3: Multi-Algorithms Threshold Ensemble</b><br/>Combine algorithm into Risk Stratification Tiers<br/>"]
+
+    S4["<b>STAGE 4: Prospective Weekly Real-Time Surveillance (Target Year T)</b><br/>Compare weekly actual cases <i>Y<sub>T, w</sub></i> (Weeks 1–52) against combined thresholds<br/>→ Classify weekly risk level"]
+
+    S1 --> S2_YES & S2_NO
+    S2_YES & S2_NO --> S3
+    S3 --> S4
+    S4 -. "<b>End of Year T: Roll forward to Re-evaluate for Year T+1</b>" .-> S1
+
+    style S1 fill:#fffbeb,stroke:#d97706,stroke-width:2.5px,color:#92400e
+    style S2_YES fill:#dcfce7,stroke:#15803d,stroke-width:2.5px,color:#166534
+    style S2_NO fill:#fee2e2,stroke:#b91c1c,stroke-width:2.5px,color:#b91c1c
+    style S3 fill:#eff6ff,stroke:#2563eb,stroke-width:2.5px,color:#1e3a8a
+    style S4 fill:#f3e8ff,stroke:#7e22ce,stroke-width:2.5px,color:#581c87
+```
+

@@ -21,6 +21,8 @@ sxh_cases <- load_data("https://docs.google.com/spreadsheets/d/13_o7NAlfBjckO6Ps
 tcm_cases <- load_data("https://docs.google.com/spreadsheets/d/1jSAuGFUkcHBL5iie999qn7ClW2dTYB3AOSOaRwOBCGY/edit?usp=sharing", "ca")
 ```
 
+# Sốt xuất huyết
+
 ```{r}
 sxh_long <- sxh_cases %>%
   pivot_longer(
@@ -140,7 +142,7 @@ for (ab_year in abnormal_years) {
   
   # Nhóm Farrington (Giảm b = 4 để không tràn viền)
   ctrl_farr <- list(range = eval_range, b = 5, w = 1)
-  thr_farr_old <- get_ub(algo.farrington(dp_obj, control = ctrl_farr), "Farrington")
+  thr_farr_old <- get_ub(algo.farrington(dp_obj, control = ctrl_farr, actY = T), "Farrington")
   thr_farr_flex <- get_ub(farringtonFlexible(sts_obj, control = ctrl_farr), "FarringtonFlex")
   
   # Nhóm EARS (Dùng sts_obj như cũ vì nó hiện đại)

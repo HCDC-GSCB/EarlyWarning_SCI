@@ -2,7 +2,10 @@ library(tidyverse)
 library(MASS)      # Negative Binomial
 library(mgcv)      # GAM
 library(forecast)  # SARIMA
+library(isotree)
+library(digest)
 library(gt)
+library(ggrepel)
 library(patchwork)
 library(googlesheets4)
 library(googledrive)
@@ -84,4 +87,36 @@ calc_cdc <- function(df_hist, df_target) {
     left_join(stats, by = "week")
   
   return(df_merged$threshold)
+}
+
+process_disease <- function(df_cases, df_inp, df_sev, disease_name) {
+  gather_df <- function(df, val_name) {
+    df %>% pivot_longer(cols = -Week, names_to = "Year", values_to = val_name) %>% mutate(Year = as.numeric(Year))
+  }
+  
+  df_full <- gather_df(df_cases, "Cases") %>%
+    left_join(gather_df(df_inp, "Inp"), by = c("Week", "Year")) %>%
+    left_join(gather_df(df_sev, "Sev"), by = c("Week", "Year"))
+  
+  df_full %>%
+    filter(Year != 2026) %>% 
+    arrange(Year, Week) %>%
+    group_by(Year) %>%
+    summarise(
+      Total_Cases = sum(Cases, na.rm = TRUE),
+      Peak_Cases = max(Cases, na.rm = TRUE),
+      Max_Accel = max(Cases - lag(Cases, default = 0), na.rm = TRUE),
+      Total_Inp = sum(Inp, na.rm = TRUE),
+      Total_Sev = sum(Sev, na.rm = TRUE),
+      .groups = "drop"
+    ) %>%
+    mutate(
+      Pct_Inp = (Total_Inp / Total_Cases) * 100,
+      Pct_Sev = (Total_Sev / Total_Cases) * 100,
+      Disease = disease_name
+    )
+}
+
+tao_bang_gt <- function(df, title_text) {
+  df %>% gt() %>% tab_header(title = md(title_text)) %>% fmt_number(columns = where(is.numeric), decimals = 2)
 }

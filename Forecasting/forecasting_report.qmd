@@ -1,141 +1,440 @@
 ---
-title: "Báo cáo kết quả mô hình dự báo"
-author: "Data Science Team"
-date: "`r Sys.Date()`"
-format: docx
+title: "Kết quả dự báo số ca bệnh 12 tuần (05/10/2026 – 21/12/2026)"
+format:
+  docx:
+    toc: true
+    toc-depth: 2
+    number-sections: false
+    fig-align: center
+    fig-dpi: 300
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: false
+    theme: cosmo
+    embed-resources: true
 execute:
+  echo: false
   warning: false
   message: false
-  echo: false
 ---
 
-Dữ liệu số ca được cập nhật đến tuần mới nhất (tuần 38/2026). Sử dụng mô hình XGBoost để dự báo số ca từ tuần 39-50/2026.
+```{r}
+#| label: setup
 
-```{r setup}
-library(tidyverse)
+library(readr)
 library(readxl)
-library(DT)
-library(lubridate)
+library(dplyr)
+library(stringr)
+library(forcats)
+library(ggplot2)
+library(scales)
+library(knitr)
+library(patchwork)
+library(ggrepel)
 
-# Đọc dữ liệu dự báo, chuẩn hóa cột và CHỈ LỌC INTERVAL 0.95
-predict_cases <- read.csv("data/bf-predictions_2026-W39_regr.xgboost_1790395108.csv") %>%
-  rename(predicted_cases = response) %>% 
-  filter(interval == 0.95) %>%  # Chỉ giữ lại khoảng tin cậy 95%
+ward_map <- read_excel("data/ward-id.xlsx", sheet = "ward_id") |>
+  transmute(
+    ward_id = as.integer(ward_id),
+    ward_name = NoiOHienTai_SauKhiSapNhap_WardId |>
+      str_remove_all("_x000D_") |>
+      str_squish()
+  ) |>
+  distinct(ward_id, .keep_all = TRUE)
+
+city_95 <- read_csv("data/city.csv", show_col_types = FALSE) |>
+  filter(interval == 0.95) |>
   mutate(
     date = as.Date(date),
-    week = 39 + as.numeric(difftime(date, as.Date("2026-09-21"), units = "weeks"))
-  )
+    ci_width = upper - lower,
+    rel_width = ci_width / response
+  ) |>
+  arrange(date) |>
+  mutate(horizon = row_number())
 
-# Đọc dữ liệu thực tế và chuẩn hóa cột
-actual_cases <- read_excel("data/actual_cases.xlsx") %>%
-  rename(actual_cases = cases) %>% 
+ward_95 <- read_csv("data/ward.csv", show_col_types = FALSE) |>
+  filter(interval == 0.95) |>
   mutate(
-    date = as.Date("2026-09-21") - weeks(39 - week)
-  )
-```
-
-```{r data-processing}
-#| label: data-processing
-#| code-summary: "Xử lý nối liền đường thực tế và dự báo"
-
-# Xác định điểm dữ liệu thực tế cuối cùng
-last_actual <- actual_cases %>% 
-  filter(week == max(week, na.rm = TRUE))
-
-# Tạo điểm neo cho tập dự báo
-anchor_point <- predict_cases %>%
-  distinct(interval) %>%
+    region = as.integer(region),
+    date = as.Date(date)
+  ) |>
+  left_join(ward_map, by = c("region" = "ward_id")) |>
   mutate(
-    date = last_actual$date,
-    week = last_actual$week,
-    predicted_cases = last_actual$actual_cases, 
-    lower = last_actual$actual_cases,           
-    upper = last_actual$actual_cases,
-    region = predict_cases$region[1] 
-  )
+    ci_width = upper - lower,
+    rel_width = ci_width / response
+  ) |>
+  arrange(ward_name, date) |>
+  group_by(ward_name) |>
+  mutate(horizon = row_number()) |>
+  ungroup()
 
-# Gộp điểm neo vào tập dự báo 95%
-predict_connected <- bind_rows(anchor_point, predict_cases) %>%
-  arrange(date)
-```
+ward_order <- ward_95 |>
+  group_by(ward_name) |>
+  summarise(total_12w = sum(response), .groups = "drop") |>
+  arrange(desc(total_12w)) |>
+  pull(ward_name)
 
-```{r visualization, fig.width=10, fig.height=6}
-#| label: visualization
-#| code-summary: "Vẽ biểu đồ chuyên nghiệp với ggplot2"
-#| fig-width: 10
-#| fig-height: 6
+ward_95 <- ward_95 |>
+  mutate(ward_name = factor(ward_name, levels = ward_order))
 
-# Lấy tuần ranh giới để vẽ đường kẻ dọc
-cutoff_week <- last_actual$week
-
-ggplot() +
-  # 1. Vẽ dải băng (ribbon) cho khoảng tin cậy 95%
-  geom_ribbon(data = predict_connected, 
-              aes(x = week, ymin = lower, ymax = upper, fill = "Khoảng tin cậy 95%"), 
-              alpha = 0.15) +
-              
-  # 2. Đường phân định Quá khứ / Tương lai theo trục tuần
-  geom_vline(xintercept = cutoff_week, 
-             linetype = "dotted", color = "#7F8C8D", linewidth = 1) +
-  annotate("text", x = cutoff_week - 0.5, y = max(predict_connected$upper)*0.95, 
-           label = "Dữ liệu thực tế", hjust = 1, color = "#2C3E50", fontface = "italic") +
-  annotate("text", x = cutoff_week + 0.5, y = max(predict_connected$upper)*0.95, 
-           label = "Dự báo", hjust = 0, color = "#E74C3C", fontface = "italic") +
-  
-  # 3. Đường số ca thực tế (Chỉ dùng Line, trục X là week)
-  geom_line(data = actual_cases, 
-            aes(x = week, y = actual_cases, color = "Thực tế"), 
-            linewidth = 1.2) +
-  
-  # 4. Đường số ca dự báo (Line đứt nét + Point đặc màu đỏ)
-  geom_line(data = predict_connected, 
-            aes(x = week, y = predicted_cases, color = "Dự báo"), 
-            linewidth = 1.2, linetype = "solid") +
-  geom_point(data = predict_cases, 
-             aes(x = week, y = predicted_cases, color = "Dự báo"), 
-             size = 1.5) + # Mặc định ggplot sẽ dùng hình tròn đặc (shape = 19) và tô màu theo scale_color_manual
-  
-  # 5. Cài đặt màu sắc và định dạng trục
-  scale_x_continuous(breaks = seq(1,52,5), expand = c(0.02, 0)) +
-  scale_y_continuous(labels = scales::comma_format(), expand = c(0.05, 0)) +
-  scale_color_manual(
-    name = "",
-    values = c("Thực tế" = "#2C3E50", "Dự báo" = "#E74C3C")
-  ) +
-  scale_fill_manual(
-    name = "", 
-    values = c("Khoảng tin cậy 95%" = "#E74C3C")
-  ) +
-  
-  # 6. Tùy chỉnh giao diện
-  theme_classic(base_size = 14, base_family = "sans") +
-  labs(
-    title = "Dự báo số ca sốt xuất huyết trong 12 tuần tiếp theo",
-    subtitle = "Toàn Thành phố",
-    x = "Tuần",
-    y = "Số ca",
-    caption = "Mô hình XGBoost sử dụng dữ liệu từ 2017 đến tuần mới nhất"
-  ) +
+theme_forecast_city <- theme_classic(base_size = 14) +
   theme(
-    plot.title = element_text(face = "bold", size = 18, color = "black"),
-    plot.subtitle = element_text(size = 15, color = "black", margin = margin(b = 15)),
-    plot.caption = element_text(size = 11, color = "black", margin = margin(t = 15)),
-    axis.title.x = element_text(margin = margin(t = 10), face = "bold", color = "black"),
-    axis.title.y = element_text(margin = margin(r = 10), face = "bold", color = "black"),
-    axis.text = element_text(color = "black", size = 12),
+    text = element_text(color = "#000000"),
+    plot.title = element_text(size = 16, face = "bold", color = "#000000", margin = margin(b = 6)),
+    plot.subtitle = element_text(size = 14, color = "#000000", margin = margin(b = 12)),
+    plot.caption = element_text(size = 12, color = "#000000", hjust = 0, margin = margin(t = 10)),
+    axis.title = element_text(size = 14, face = "bold", color = "#000000"),
+    axis.text = element_text(size = 14, color = "#000000"),
+    axis.text.x = element_text(angle = 45, hjust = 1, vjust = 1),
+    axis.line = element_line(color = "#000000", linewidth = 0.6),
+    axis.ticks = element_line(color = "#000000", linewidth = 0.5),
+    panel.grid.major.y = element_line(color = "#D9D9D9", linetype = "dashed", linewidth = 0.4),
+    panel.grid.minor = element_blank(),
     legend.position = "top",
     legend.justification = "left",
-    legend.box.margin = margin(b = -10),
-    panel.grid.major.y = element_line(color = "#E5E8E8", linewidth = 0.5),
-    panel.grid.major.x = element_line(color = "#E5E8E8", linewidth = 0.5, linetype = "dashed"),
+    legend.title = element_blank(),
+    legend.text = element_text(size = 14, color = "#000000"),
+    plot.margin = margin(12, 16, 12, 12)
+  )
+
+theme_forecast_ward <- theme_bw(base_size = 14) +
+  theme(
+    text = element_text(color = "#000000"),
+    plot.title = element_text(size = 16, face = "bold", color = "#000000", margin = margin(b = 6)),
+    plot.subtitle = element_text(size = 14, color = "#000000", margin = margin(b = 12)),
+    plot.caption = element_text(size = 12, color = "#000000", hjust = 0, margin = margin(t = 10)),
+    axis.title = element_text(size = 14, face = "bold", color = "#000000"),
+    axis.text = element_text(size = 14, color = "#000000"),
+    axis.text.x = element_text(angle = 45, hjust = 1, vjust = 1),
+    axis.ticks = element_line(color = "#000000", linewidth = 0.5),
+    strip.background = element_rect(fill = "#EDF4F8", color = "#000000", linewidth = 0.6),
+    strip.text = element_text(size = 14, face = "bold", color = "#000000", margin = margin(t = 5, b = 5)),
+    panel.border = element_rect(color = "#000000", linewidth = 0.6),
+    panel.grid.major.y = element_line(color = "#E0E0E0", linetype = "dashed", linewidth = 0.35),
+    panel.grid.major.x = element_blank(),
     panel.grid.minor = element_blank(),
-    plot.margin = margin(20, 20, 20, 20)
+    panel.spacing.x = unit(1.1, "lines"),
+    panel.spacing.y = unit(1.0, "lines"),
+    legend.position = "top",
+    legend.justification = "left",
+    legend.title = element_blank(),
+    legend.text = element_text(size = 14, color = "#000000"),
+    plot.margin = margin(12, 16, 12, 12)
+  )
+
+theme_diagnostic <- theme_classic(base_size = 14) +
+  theme(
+    text = element_text(color = "#000000"),
+    plot.title = element_text(size = 14, face = "bold", color = "#000000", margin = margin(b = 8)),
+    axis.title = element_text(size = 14, face = "bold", color = "#000000"),
+    axis.text = element_text(size = 13, color = "#000000"),
+    axis.line = element_line(color = "#000000", linewidth = 0.6),
+    axis.ticks = element_line(color = "#000000", linewidth = 0.5),
+    panel.grid.major.y = element_line(color = "#D9D9D9", linetype = "dashed", linewidth = 0.4),
+    panel.grid.minor = element_blank(),
+    legend.position = "top",
+    legend.justification = "left",
+    legend.title = element_blank(),
+    legend.text = element_text(size = 12, color = "#000000"),
+    legend.box = "vertical",
+    legend.spacing.y = unit(0.1, "cm"),
+    plot.margin = margin(10, 14, 10, 10)
   )
 ```
 
-Dựa trên tính chu kỳ của sốt xuất huyết, dữ liệu giám sát cho thấy giai đoạn dịch giảm từ tuần 11-26, và bắt đầu tăng trở lại khi vào mùa mưa duy trì đà lây nhiễm khoảng 1.500 ca tại tuần 38/2026. Mặc dù mô hình dự báo cho thấy số ca mắc sẽ đi ngang ở mức 1.500 - 2.000 ca/tuần, nhưng khoảng tin cậy 95% lại khá rộng, từ tuần 44 trở đi có xu hướng tăng trở lại. Điều này phản ánh mô hình đã nhận biết đợt bùng phát thành dịch trong các tuần cuối năm, tương tự với chu kỳ của các năm dịch trước đó.
+## 1. Dự báo toàn Thành phố
 
 ```{r}
-knitr::kable(predict_cases[,2:6])
+#| label: fig-city-forecast
+#| fig-width: 11
+#| fig-height: 6
+#| dpi: 300
+
+ggplot(city_95, aes(x = date)) +
+  geom_ribbon(
+    aes(ymin = lower, ymax = upper, fill = "Khoảng dự báo 95%"),
+    alpha = 0.22
+  ) +
+  geom_line(
+    aes(y = response, color = "Giá trị dự báo điểm"),
+    linewidth = 1.15
+  ) +
+  geom_point(
+    aes(y = response, color = "Giá trị dự báo điểm"),
+    size = 3
+  ) +
+  geom_text(
+    aes(y = response, label = round(response, 0)),
+    vjust = -1.1,
+    size = 4.2,
+    fontface = "bold",
+    color = "#000000"
+  ) +
+  scale_color_manual(values = c("Giá trị dự báo điểm" = "#005d88")) +
+  scale_fill_manual(values = c("Khoảng dự báo 95%" = "#1a9fcc")) +
+  scale_x_date(
+    breaks = city_95$date,
+    date_labels = "%d/%m"
+  ) +
+  scale_y_continuous(
+    labels = label_comma(),
+    limits = c(0, NA),
+    expand = expansion(mult = c(0, 0.1))
+  ) +
+  labs(
+    title = "Dự báo số ca mắc hàng tuần toàn Thành phố (12 tuần)",
+    subtitle = "Giai đoạn từ ngày 05/10/2026 đến 21/12/2026 (Tuần dịch tễ 41 – 52/2026)",
+    x = "Ngày bắt đầu tuần dự báo",
+    y = "Số ca dự báo (ca/tuần)"
+  ) +
+  theme_forecast_city
 ```
 
+## 2. Dự báo từng phường/xã
+
+```{r}
+#| label: fig-ward-forecast
+#| fig-width: 12
+#| fig-height: 22
+#| dpi: 300
+
+date_breaks_ward <- city_95$date[seq(1, nrow(city_95), by = 2)]
+
+ggplot(ward_95, aes(x = date)) +
+  geom_ribbon(
+    aes(ymin = lower, ymax = upper, fill = "Khoảng dự báo 95%"),
+    alpha = 0.22
+  ) +
+  geom_line(
+    aes(y = response, color = "Giá trị dự báo điểm"),
+    linewidth = 1.0
+  ) +
+  geom_point(
+    aes(y = response, color = "Giá trị dự báo điểm"),
+    size = 2.4
+  ) +
+  facet_wrap(~ ward_name, ncol = 2, scales = "free_y") +
+  scale_color_manual(values = c("Giá trị dự báo điểm" = "#005d88")) +
+  scale_fill_manual(values = c("Khoảng dự báo 95%" = "#1a9fcc")) +
+  scale_x_date(
+    breaks = date_breaks_ward,
+    date_labels = "%d/%m"
+  ) +
+  scale_y_continuous(
+    labels = label_number(accuracy = 1),
+    limits = c(0, NA),
+    expand = expansion(mult = c(0, 0.12))
+  ) +
+  labs(
+    title = "Dự báo số ca mắc hàng tuần tại 13 phường/xã (12 tuần)",
+    subtitle = "Sắp xếp giảm dần theo tổng số ca dự báo 12 tuần | Giai đoạn 05/10/2026 – 21/12/2026",
+    x = "Ngày bắt đầu tuần dự báo",
+    y = "Số ca dự báo (ca/tuần)"
+  ) +
+  theme_forecast_ward
+```
+
+## 3. Nhận định và so sánh kết quả dự báo cấp thành phố và cấp phường/xã
+
+```{r}
+#| label: tbl-summary-comparison
+
+ward_summary_tbl <- ward_95 |>
+  group_by(`Đơn vị` = as.character(ward_name)) |>
+  summarise(
+    `Tổng 12 tuần` = round(sum(response), 1),
+    `TB/tuần` = round(mean(response), 1),
+    `Thấp nhất – Cao nhất` = sprintf("%.1f – %.1f", min(response), max(response)),
+    `CV (%)` = round(sd(response) / mean(response) * 100, 1),
+    `Độ rộng KTC 95% TB (lần)` = round(mean(rel_width), 2),
+    `r với toàn TP` = round(cor(response, city_95$response), 2),
+    .groups = "drop"
+  ) |>
+  arrange(desc(`Tổng 12 tuần`))
+
+city_row <- city_95 |>
+  summarise(
+    `Đơn vị` = "Toàn Thành phố",
+    `Tổng 12 tuần` = round(sum(response), 1),
+    `TB/tuần` = round(mean(response), 1),
+    `Thấp nhất – Cao nhất` = sprintf("%.1f – %.1f", min(response), max(response)),
+    `CV (%)` = round(sd(response) / mean(response) * 100, 1),
+    `Độ rộng KTC 95% TB (lần)` = round(mean(rel_width), 2),
+    `r với toàn TP` = 1.00
+  )
+
+bind_rows(city_row, ward_summary_tbl) |>
+  kable(
+    caption = "Bảng đối chiếu các chỉ số thống kê chuỗi dự báo 12 tuần giữa toàn Thành phố và 13 phường/xã (interval = 0.95)"
+  )
+```
+
+Trong giai đoạn dự báo 12 tuần (05/10/2026 – 21/12/2026, tương ứng tuần dịch tễ 41 đến 52), mô hình cấp thành phố ước tính tổng cộng 10.651,4 ca, trung bình 887,6 ca/tuần (độ lệch chuẩn 78,7 ca). Sau mức tăng từ tuần đầu (692,6 ca, ngày 05/10) lên tuần thứ hai (930,3 ca, ngày 12/10), chuỗi dự báo cấp thành phố duy trì khá ổn định trong biên độ 805,7 – 962,7 ca/tuần, đạt đỉnh nhẹ vào ngày 16/11 (962,7 ca) và kết thúc ở mức 857,8 ca (ngày 21/12). Hệ số biến thiên (CV) của toàn thành phố chỉ ở mức 8,9%. 
+
+Ngược lại, 13 phường/xã trong bộ dữ liệu đóng góp tổng cộng 1.185,6 ca trong 12 tuần, tương đương 11,1% tổng dự báo toàn thành phố (dao động theo tuần từ 9,9% đến 13,7%). Khi tách xuống quy mô phường/xã, biên độ dao động tương đối tăng mạnh so với cấp thành phố: CV từng đơn vị nằm trong khoảng 16,0% (Xã Tân Vĩnh Lộc) đến 49,1% (Xã Bình Lợi), gấp 1,8 đến 5,5 lần cấp thành phố. Mức độ tập trung ca bệnh giữa 13 địa bàn cũng phân hóa rõ: riêng 4 địa bàn dẫn đầu gồm Xã Củ Chi (153,8 ca), Xã Đông Thạnh (140,2 ca), Phường Hiệp Bình (138,1 ca) và Xã Tân Vĩnh Lộc (135,1 ca) đã chiếm 47,8% tổng số ca của cả nhóm; trong khi 3 địa bàn nền thấp nhất là Xã Hưng Long (44,1 ca), Phường Hạnh Thông (42,6 ca) và Xã Bình Lợi (36,2 ca) có trung bình dưới 4 ca/tuần.
+
+So sánh quỹ đạo theo thời gian cho thấy xu thế đi ngang của đường dự báo toàn thành phố (độ dốc tuyến tính chỉ khoảng $+0,9$ ca/tuần) thực chất là kết quả tổng hợp của nhiều diễn biến cục bộ trái chiều và lệch pha nhau:
+
+-   Nhóm đạt đỉnh sớm và có xu hướng giảm về cuối năm: Xã Tân Vĩnh Lộc (giảm từ 13,5 xuống 10,0 ca/tuần), Xã Hiệp Phước (giảm từ 11,2 xuống 6,0 ca/tuần), Xã Củ Chi và Phường Hiệp Bình (đạt đỉnh ngày 19/10 lần lượt ở mức 19,6 và 17,0 ca rồi giảm dần).
+
+-   Nhóm tăng rõ từ nền thấp về nửa cuối chu kỳ: Xã Bình Lợi (tăng từ 0,2 lên 4,9–5,2 ca/tuần), Xã Hưng Long (tăng từ 0,5 lên 5,2–6,4 ca/tuần), Phường Hạnh Thông (tăng từ 2,6 lên 5,4 ca/tuần) và Phường Tân Hưng (tăng từ 4,6 lên 7,0–7,4 ca/tuần). Riêng Xã Đông Thạnh tăng nhanh từ 5,9 ca (05/10) lên đỉnh 16,8 ca (19/10) và duy trì mức cao trở lại ở tuần cuối (15,6 ca). 
+
+Do thời điểm đạt đỉnh phân tán gần như suốt cả 12 tuần và chiều biến thiên ngược nhau, hệ số tương quan tuyến tính ($r$) giữa chuỗi dự báo từng phường/xã với toàn thành phố rất yếu, trải rộng từ $-0,41$ (Xã Hiệp Phước) đến $+0,49$ (Xã Đông Thạnh); ngay cả tổng của 13 phường/xã cũng chỉ có tương quan $r = 0,20$ với đường dự báo thành phố. Về mặt giám sát dịch tễ, kết quả này cho thấy chỉ số tổng hợp cấp thành phố phù hợp để ước lượng tải lượng chung và phân bổ nguồn lực vĩ mô, nhưng dễ che lấp các địa bàn nền thấp đang có xu hướng gia tăng cục bộ ở giai đoạn cuối năm.
+
+```{r}
+#| label: fig-uncertainty-comparison
+#| fig-width: 13
+#| fig-height: 6
+#| dpi: 300
+
+ward_by_horizon <- ward_95 |>
+  group_by(horizon) |>
+  summarise(
+    med_rw = median(rel_width),
+    q25_rw = quantile(rel_width, 0.25),
+    q75_rw = quantile(rel_width, 0.75),
+    .groups = "drop"
+  ) |>
+  left_join(
+    city_95 |> select(horizon, city_rw = rel_width),
+    by = "horizon"
+  )
+
+p_a <- ggplot(ward_by_horizon, aes(x = horizon)) +
+  geom_ribbon(
+    aes(ymin = q25_rw, ymax = q75_rw, fill = "IQR 13 phường/xã (Q25–Q75)"),
+    alpha = 0.24
+  ) +
+  geom_line(
+    aes(y = med_rw, color = "Trung vị 13 phường/xã"),
+    linewidth = 1.05
+  ) +
+  geom_point(
+    aes(y = med_rw, color = "Trung vị 13 phường/xã", shape = "Trung vị 13 phường/xã"),
+    size = 2.8
+  ) +
+  geom_line(
+    aes(y = city_rw, color = "Toàn Thành phố"),
+    linewidth = 1.05
+  ) +
+  geom_point(
+    aes(y = city_rw, color = "Toàn Thành phố", shape = "Toàn Thành phố"),
+    size = 2.8
+  ) +
+  scale_color_manual(
+    values = c("Trung vị 13 phường/xã" = "#F39C12", "Toàn Thành phố" = "#005d88")
+  ) +
+  scale_shape_manual(
+    values = c("Trung vị 13 phường/xã" = 15, "Toàn Thành phố" = 16)
+  ) +
+  scale_fill_manual(
+    values = c("IQR 13 phường/xã (Q25–Q75)" = "#F39C12")
+  ) +
+  scale_x_continuous(breaks = 1:12) +
+  scale_y_continuous(
+    limits = c(1.3, 3.7),
+    breaks = seq(1.5, 3.5, by = 0.5)
+  ) +
+  labs(
+    title = "A. Độ rộng tương đối KTC 95% theo tuần dự báo",
+    x = "Tầm dự báo (tuần thứ h)",
+    y = "(Upper − Lower) / Response (lần)"
+  ) +
+  guides(
+    color = guide_legend(order = 1),
+    shape = guide_legend(order = 1),
+    fill = guide_legend(order = 2)
+  ) +
+  theme_diagnostic
+
+ward_scatter_df <- ward_95 |>
+  group_by(ward_name) |>
+  summarise(
+    mean_resp = mean(response),
+    mean_rw = mean(rel_width),
+    .groups = "drop"
+  ) |>
+  mutate(
+    label_show = if_else(
+      ward_name %in% c(
+        "Xã Bình Lợi", "Xã Hưng Long", "Phường Hạnh Thông",
+        "Phường Tân Hưng", "Xã Đông Thạnh", "Xã Củ Chi"
+      ),
+      as.character(ward_name),
+      NA_character_
+    )
+  )
+
+r_pearson <- cor(ward_scatter_df$mean_resp, ward_scatter_df$mean_rw)
+rho_spearman <- cor(ward_scatter_df$mean_resp, ward_scatter_df$mean_rw, method = "spearman")
+corr_label <- paste0(
+  "r = ", str_replace(sprintf("%.2f", r_pearson), "\\.", ","),
+  "\n\u03c1 = ", str_replace(sprintf("%.2f", rho_spearman), "\\.", ",")
+)
+
+p_b <- ggplot(ward_scatter_df, aes(x = mean_resp, y = mean_rw)) +
+  geom_smooth(
+    method = "lm",
+    se = FALSE,
+    color = "#C0392B",
+    linetype = "dashed",
+    linewidth = 0.9
+  ) +
+  geom_point(
+    color = "#005d88",
+    size = 3.4
+  ) +
+  geom_text_repel(
+    aes(label = label_show),
+    size = 4.0,
+    color = "#000000",
+    box.padding = 0.45,
+    point.padding = 0.3,
+    segment.color = "#555555",
+    segment.size = 0.4,
+    na.rm = TRUE,
+    seed = 42
+  ) +
+  annotate(
+    "label",
+    x = Inf,
+    y = Inf,
+    label = corr_label,
+    hjust = 1.1,
+    vjust = 1.2,
+    size = 4.3,
+    fontface = "bold",
+    color = "#C0392B",
+    fill = "#FDEDEC",
+    label.size = 0.5
+  ) +
+  scale_x_continuous(
+    limits = c(2, 14),
+    breaks = seq(2, 14, by = 2)
+  ) +
+  scale_y_continuous(
+    limits = c(2.1, 3.3),
+    breaks = seq(2.2, 3.2, by = 0.2)
+  ) +
+  labs(
+    title = "B. Quy mô ca bệnh và độ rộng KTC 95% (13 phường/xã)",
+    x = "Số ca dự báo trung bình (ca/tuần)",
+    y = "Độ rộng tương đối KTC 95% TB (lần)"
+  ) +
+  theme_diagnostic +
+  theme(
+    panel.grid.major.x = element_line(color = "#D9D9D9", linetype = "dashed", linewidth = 0.4)
+  )
+
+p_a + p_b + plot_layout(widths = c(1, 1))
+```
+
+Phân tích cấu trúc khoảng bất định 95% ở cả hai cấp độ cho thấy ba đặc điểm định lượng đáng chú ý:
+
+-   Biên độ sai số dùng chung trên thang $\log(y + 1)$: Kiểm tra định lượng cho thấy độ lệch $\log(1 + \text{upper}) - \log(1 + \text{response})$ tại từng tuần dự báo là đồng nhất tuyệt đối giữa mô hình toàn thành phố và toàn bộ 13 phường/xã (tương tự ở cận dưới trước khi cắt ngưỡng không âm tại 0). Điều này cho thấy khoảng dự báo 95% đang được xây dựng theo phân vị phần dư/độ bất định dùng chung theo tầm dự báo $h$ trên thang $\log(y + 1)$, thay vì hiệu chuẩn riêng phương sai đặc thù cho từng đơn vị hành chính.
+
+-   Độ lệch phải mạnh và hiệu ứng phóng đại tương đối ở phường/xã số ca thấp: Khi biến đổi ngược từ thang $\log(y + 1)$ về thang số ca thực, cận trên mở rộng nhanh hơn nhiều so với cận dưới (tỷ lệ $(U - \hat{y})/(\hat{y} - L)$ đạt 1,92–3,34 lần ở cấp thành phố). Ở các địa bàn có số ca nhỏ, thành phần hằng số $+1$ làm độ rộng tương đối $(U - L)/\hat{y}$ bị đội lên đáng kể, đồng thời cận dưới chạm ngưỡng chặn 0 (ghi nhận ở Xã Bình Lợi ngày 05/10 và Xã Hưng Long ngày 05/10, 19/10). Giữa 13 phường/xã, quy mô số ca trung bình tương quan nghịch rất chặt với độ rộng tương đối của khoảng dự báo ($r = -0,86$): tại tuần đầu tiên, độ rộng tương đối toàn thành phố là 1,42 lần, nhưng ở Xã Hưng Long lên tới 3,72 lần và Xã Bình Lợi là 6,35 lần.
+
+-   Suy giảm độ chính xác theo tầm dự báo không đơn điệu: Ở cả hai cấp, độ rộng tương đối mở rộng rõ từ tuần 6 trở đi nhưng không tăng tuyến tính đều theo thời gian — giảm nhẹ ở tuần 4 (26/10) và tuần 8 (23/11), song mở rộng cực đại tại tuần 10 (07/12) với độ rộng tương đối đạt 3,03 lần ở cấp thành phố (285,5 – 3.147,1 ca) và trung vị 3,44 lần ở cấp phường/xã.
+
+Từ góc độ ứng dụng, giá trị dự báo điểm có độ tin cậy tham chiếu tốt nhất trong 4 tuần đầu (độ rộng tương đối cấp thành phố dưới 1,9 lần). Từ tuần 6 đến tuần 12, cận trên ở cấp thành phố chạm vùng 2.059 – 3.147 ca/tuần và tại các xã/phường lớn như Củ Chi, Đông Thạnh, Hiệp Bình chạm 40 – 47 ca/tuần, nên giai đoạn tầm xa phù hợp để đánh giá kịch bản biên trên cho công tác chuẩn bị hơn là sử dụng con số dự báo điểm tuyệt đối. Về mặt kỹ thuật mô hình, do chuỗi số liệu cấp phường/xã chịu nhiễu đếm ngẫu nhiên (overdispersion) cao hơn cấp thành phố, cần kiểm tra thêm độ phủ thực nghiệm (empirical coverage) trên tập hậu kiểm riêng cho nhóm phường/xã để xác nhận việc dùng chung biên độ sai số trên thang $\log(y + 1)$ có đảm bảo đủ mức phủ 95% ở tuyến cơ sở hay không.
