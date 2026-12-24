@@ -48,7 +48,8 @@ editor:
 source("functions.R")
 
 # Nạp dữ liệu số ca mắc Sốt xuất huyết theo tuần từ Google Sheets
-sxh_cases <- load_data("https://docs.google.com/spreadsheets/d/13_o7NAlfBjckO6PspzITbWhlkWbfp4eKkqYCa7Dvvgg/edit?usp=sharing", "ca")
+sxh_cases <- load_data(
+  "https://docs.google.com/spreadsheets/d/13_o7NAlfBjckO6PspzITbWhlkWbfp4eKkqYCa7Dvvgg/edit?usp=sharing", "ca")
 
 # Giao diện biểu đồ thống nhất: chữ đen cỡ 13-14, không đặt tiêu đề trong khung hình
 theme_eval_report <- function() {
@@ -77,7 +78,7 @@ theme_eval_report <- function() {
 #| label: step1-expanding-stl
 #| include: false
 
-# 1. Tách 15 tuần đầu năm 2016 thực tế làm phần đệm biên trái cho Farrington / Farrington Flexible
+# 1. Tách 15 tuần đầu năm 2016 thực tế làm phần đệm biên trái cho STL (> 2 chu kỳ) và Farrington
 sxh_long_raw <- sxh_cases %>%
   pivot_longer(cols = -Week, names_to = "Year", values_to = "Cases") %>%
   mutate(
@@ -89,7 +90,8 @@ sxh_long_raw <- sxh_cases %>%
 w1_15_2016 <- sxh_long_raw %>%
   dplyr::filter(Year == 2016, Week <= 15) %>%
   arrange(Week) %>%
-  pull(Cases)
+  pull(Cases) %>%
+  replace_na(0)
 
 # 2. Đồng bộ trục thời gian dịch tễ: Tuần 16 năm t -> Tuần 15 năm t+1 (10 chu kỳ = 520 tuần)
 sxh_epi <- sxh_long_raw %>%
@@ -122,14 +124,13 @@ calc_err_vec <- function(act, exp_v) {
 }
 
 # 3. Robust STL cuốn chiếu ngoài mẫu từ năm thứ 3 (2018-2019) đến năm thứ 10 (2025-2026)
-#    2 năm đầu (2016-2017, 2017-2018) là dữ liệu khởi tạo tối thiểu (104 tuần) cho stl()
+#    2 năm đầu (2016-2017, 2017-2018) kèm 15 tuần đầu 2016 là tập khởi tạo tối thiểu (119 tuần > 2 chu kỳ)
 normal_pool <- epi_years[1:2]
 
 stl_annual_list <- list()
 stl_weekly_list <- list()
 normal_pool_before_map <- list()
 
-# Lưu 2 năm khởi tạo vào bảng tổng hợp
 for (s_i in 1:2) {
   yr_s <- epi_years[s_i]
   g_s <- sxh_epi %>% dplyr::filter(Epi_Year == yr_s) %>% arrange(Epi_Week)
@@ -150,7 +151,8 @@ for (s_i in 1:2) {
   )
 }
 
-# Vòng lặp cuốn chiếu ngoài mẫu cho các chu kỳ k = 3..10
+n_pre <- length(w1_15_2016)
+
 for (idx in 3:length(epi_years)) {
   yr_k <- epi_years[idx]
   tr_years <- epi_years[1:(idx - 1)]
@@ -163,16 +165,15 @@ for (idx in 3:length(epi_years)) {
     dplyr::filter(Epi_Year == yr_k) %>%
     arrange(Epi_Week)
 
-  # Phân rã Robust STL chỉ trên tập quá khứ Y_1 ... Y_{k-1} (toàn bộ chuỗi thô, không lọc năm)
-  ts_tr <- ts(df_tr$Cases, frequency = 52)
+  # Phân rã Robust STL chỉ trên tập dữ liệu thô quá khứ (nối 15 tuần đầu 2016 để luôn > 2 chu kỳ)
+  ts_tr <- ts(c(w1_15_2016, df_tr$Cases), frequency = 52)
   stl_tr <- stl(ts_tr, s.window = "periodic", robust = TRUE)
 
-  seas_52 <- as.numeric(stl_tr$time.series[1:52, "seasonal"])
-  med_trend <- median(as.numeric(stl_tr$time.series[, "trend"]), na.rm = TRUE)
+  seas_52 <- as.numeric(stl_tr$time.series[(n_pre + 1):(n_pre + 52), "seasonal"])
+  med_trend <- median(as.numeric(stl_tr$time.series[-(1:n_pre), "trend"]), na.rm = TRUE)
   exp_te <- pmax(0, med_trend + seas_52)
   act_te <- df_te$Cases
 
-  # Tính sai số ngoài mẫu của năm k
   err_k <- calc_err_vec(act_te, exp_te)
 
   # Tính sai số nền (Base) cùng hệ quy chiếu: áp cùng đường exp_te lên từng năm quá khứ 1..(k-1)
@@ -194,10 +195,6 @@ for (idx in 3:length(epi_years)) {
   st_l <- ifelse(err_k$lrmse > 1.5 * base_l & err_k$pval < 0.05, ifelse(dir_hi, "High", "Low"), "-")
   st_s <- ifelse(err_k$smape > 1.5 * base_s & err_k$pval < 0.05, ifelse(dir_hi, "High", "Low"), "-")
 
-  # Phương án 1:
-  # - Bất thường (Cao): RMSE > 1.5 x Base_RMSE, p < 0.05 và Tổng ca thực tế > Tổng kỳ vọng
-  # - Bất thường (Thấp): tối thiểu 2/3 chỉ số > 1.5 x Base, p < 0.05 và Tổng ca thực tế < Tổng kỳ vọng
-  # - Còn lại: Bình thường
   n_low_flags <- sum(c(st_r, st_l, st_s) == "Low")
   status_k <- case_when(
     st_r == "High"   ~ "Bất thường (Cao)",
@@ -207,7 +204,7 @@ for (idx in 3:length(epi_years)) {
 
   # Tính SD_robust chỉ từ phần dư STL của các năm bình thường đứng TRƯỚC năm k
   df_tr <- df_tr %>%
-    mutate(STL_Resid = as.numeric(stl_tr$time.series[, "remainder"]))
+    mutate(STL_Resid = as.numeric(stl_tr$time.series[-(1:n_pre), "remainder"]))
 
   r_past_norm <- df_tr %>%
     dplyr::filter(Epi_Year %in% normal_pool) %>%
@@ -243,12 +240,9 @@ for (idx in 3:length(epi_years)) {
     Expected = exp_te,
     SD_Robust = sd_rob_k,
     Gold_Thr_Upper = gold_thr_up,
-    Gold_Upper = as.integer(act_te > gold_thr_up),
-    Gold_Thr_Raw = exp_te,
-    Gold_Raw = as.integer(act_te > exp_te)
+    Gold_Upper = as.integer(act_te > gold_thr_up)
   )
 
-  # Cập nhật rổ năm bình thường sau khi kết thúc tuần 15 năm k
   if (status_k == "Bình thường") {
     normal_pool <- c(normal_pool, yr_k)
   }
@@ -257,12 +251,11 @@ for (idx in 3:length(epi_years)) {
 stl_annual_eval <- bind_rows(stl_annual_list)
 stl_weekly_oos  <- bind_rows(stl_weekly_list)
 
-# 4. Chọn giai đoạn kiểm định tiến cứu: các chu kỳ có >= 3 năm bình thường trước đó (2021-2022 -> 2025-2026)
+# 4. Giai đoạn kiểm định tiến cứu: các chu kỳ tích lũy >= 3 năm bình thường trước đó (2021-2022 -> 2025-2026)
 test_years <- stl_annual_eval %>%
   dplyr::filter(!is.na(Norm_Before), Norm_Before >= 3) %>%
   pull(Epi_Year)
 
-# Nhãn ngắn gọn gắn kèm loại năm cho facet biểu đồ
 year_label_map <- stl_annual_eval %>%
   dplyr::filter(Epi_Year %in% test_years) %>%
   mutate(
@@ -277,27 +270,21 @@ year_label_map <- stl_annual_eval %>%
 
 year_label_levels <- year_label_map$Year_Label
 
-make_gold_summary <- function(mode_key) {
-  g_col <- ifelse(mode_key == "upper", "Gold_Upper", "Gold_Raw")
-  stl_weekly_oos %>%
-    dplyr::filter(Epi_Year %in% test_years) %>%
-    group_by(Epi_Year, Year_Status, N_Baseline) %>%
-    summarise(
-      Total_Cases = sum(Cases),
-      Total_Expected = sum(Expected),
-      SD_Robust = first(SD_Robust),
-      Peak_Cases = max(Cases),
-      Peak_Week = Epi_Week[which.max(Cases)],
-      Gold_Weeks = sum(.data[[g_col]] == 1L),
-      Non_Gold_Weeks = sum(.data[[g_col]] == 0L),
-      Gold_Start = ifelse(any(.data[[g_col]] == 1L), min(Epi_Week[.data[[g_col]] == 1L]), NA_integer_),
-      Gold_End = ifelse(any(.data[[g_col]] == 1L), max(Epi_Week[.data[[g_col]] == 1L]), NA_integer_),
-      .groups = "drop"
-    )
-}
-
-gold_summary_upper <- make_gold_summary("upper")
-gold_summary_raw   <- make_gold_summary("raw")
+gold_summary_upper <- stl_weekly_oos %>%
+  dplyr::filter(Epi_Year %in% test_years) %>%
+  group_by(Epi_Year, Year_Status, N_Baseline) %>%
+  summarise(
+    Total_Cases = sum(Cases),
+    Total_Expected = sum(Expected),
+    SD_Robust = first(SD_Robust),
+    Peak_Cases = max(Cases),
+    Peak_Week = Epi_Week[which.max(Cases)],
+    Gold_Weeks = sum(Gold_Upper == 1L),
+    Non_Gold_Weeks = sum(Gold_Upper == 0L),
+    Gold_Start = ifelse(any(Gold_Upper == 1L), min(Epi_Week[Gold_Upper == 1L]), NA_integer_),
+    Gold_End = ifelse(any(Gold_Upper == 1L), max(Epi_Week[Gold_Upper == 1L]), NA_integer_),
+    .groups = "drop"
+  )
 ```
 
 ```{r}
@@ -336,53 +323,13 @@ find_sustained_alert <- function(alarm_vec, min_consec = 3L) {
   return(NA_integer_)
 }
 
-# Cờ cảnh báo bền vững trực tuyến tại tuần t (t, t-1, t-2 cùng vượt ngưỡng — không nhìn tương lai)
-calc_online_sustained <- function(x, m = 3L) {
-  n <- length(x)
-  x_int <- ifelse(is.na(x), 0L, as.integer(x > 0))
-  out <- integer(n)
-  if (n >= m) {
-    for (i in seq(m, n)) {
-      if (all(x_int[(i - m + 1L):i] == 1L)) out[i] <- 1L
-    }
-  }
-  out
-}
-
-# Khoảng tin cậy 95% Wilson cho tỷ lệ Se, Sp ở Cách 1 (Gộp 260 tuần)
-wilson_ci_fmt <- function(k, n, digits = 3) {
-  if (is.na(k) || is.na(n) || n == 0) return("-")
-  p <- k / n
-  z <- 1.959964
-  denom <- 1 + z^2 / n
-  center <- (p + z^2 / (2 * n)) / denom
-  half <- (z * sqrt((p * (1 - p) + z^2 / (4 * n)) / n)) / denom
-  lo <- max(0, center - half)
-  hi <- min(1, center + half)
-  sprintf(paste0("%.", digits, "f (%.", digits, "f-%.", digits, "f)"), p, lo, hi)
-}
-
-# Tóm tắt Trung vị (Min đến Max) cho Delay và Lead Time trên các năm dịch
-med_minmax_fmt <- function(x) {
-  x <- x[!is.na(x)]
-  if (length(x) == 0) return("-")
-  med <- median(x)
-  med_str <- ifelse(med %% 1 == 0, sprintf("%.0f", med), sprintf("%.1f", med))
-  sprintf("%s (%d đến %d)", med_str, as.integer(min(x)), as.integer(max(x)))
-}
-
-safe_stat <- function(x, fn) {
-  x <- x[!is.na(x)]
-  if (length(x) == 0) NA_real_ else as.numeric(fn(x))
-}
-
-# Tính bộ chỉ số cho từng năm (Cách 2: áp dụng đồng thời cho năm dịch Cao và năm không dịch Thấp/Bình thường)
+# Tính bộ chỉ số theo từng năm (52 tuần/năm) so với chuẩn Upper
 calc_yearly_metrics <- function(cases, gold, alarm, year_status, min_consec = 3L) {
   valid <- !is.na(alarm) & !is.na(gold)
   if (sum(valid) == 0) {
     return(tibble(
       TP = NA_integer_, FP = NA_integer_, TN = NA_integer_, FN = NA_integer_,
-      Se = NA_real_, Sp = NA_real_, FAR = NA_real_, PPV = NA_real_, NPV = NA_real_,
+      Se = NA_real_, Sp = NA_real_, FPR = NA_real_, PPV = NA_real_, NPV = NA_real_,
       F1 = NA_real_, Youden_J = NA_real_,
       Alert_Weeks = NA_integer_, First_Alert = NA_integer_, Last_Alert = NA_integer_,
       Sustained_Alert = NA_character_,
@@ -401,7 +348,7 @@ calc_yearly_metrics <- function(cases, gold, alarm, year_status, min_consec = 3L
 
   se  <- ifelse(has_gold, tp / (tp + fn), NA_real_)
   sp  <- ifelse((tn + fp) > 0, tn / (tn + fp), NA_real_)
-  far <- ifelse((tn + fp) > 0, fp / (tn + fp), NA_real_)
+  fpr <- ifelse((tn + fp) > 0, fp / (tn + fp), NA_real_)
   ppv <- ifelse(has_gold & (tp + fp) > 0, tp / (tp + fp), NA_real_)
   npv <- ifelse((tn + fn) > 0, tn / (tn + fn), NA_real_)
   f1  <- ifelse(has_gold & (2 * tp + fp + fn) > 0, 2 * tp / (2 * tp + fp + fn), ifelse(has_gold, 0, NA_real_))
@@ -415,13 +362,12 @@ calc_yearly_metrics <- function(cases, gold, alarm, year_status, min_consec = 3L
   gold_start <- ifelse(any(gold == 1L), min(which(gold == 1L)), NA_integer_)
   peak_wk    <- which.max(cases)
 
-  # Chỉ tính độ trễ phát hiện và thời gian báo trước đỉnh cho các năm dịch bất thường cao
   delay     <- ifelse(is_epi_year & !is.na(first_sust) & !is.na(gold_start), first_sust - gold_start, NA_integer_)
   lead_peak <- ifelse(is_epi_year & !is.na(first_sust), peak_wk - first_sust, NA_integer_)
 
   tibble(
     TP = tp, FP = fp, TN = tn, FN = fn,
-    Se = se, Sp = sp, FAR = far, PPV = ppv, NPV = npv,
+    Se = se, Sp = sp, FPR = fpr, PPV = ppv, NPV = npv,
     F1 = f1, Youden_J = yj,
     Alert_Weeks = alert_wks,
     First_Alert = first_sust,
@@ -472,7 +418,7 @@ for (yr in test_years) {
   sts_hist <- sts(observed = obs_hist, start = c(1, 1), frequency = 52)
   dp_hist  <- sts2disProg(sts_hist)
 
-  # 2. Chuỗi có năm đệm đúng 52 tuần (15 tuần cuối là dữ liệu thật Tuần 1-15/2016) cho Farrington (b = n_norm_k, w = 3)
+  # 2. Chuỗi có năm đệm đúng 52 tuần (15 tuần cuối là dữ liệu thật Tuần 1-15/2016) cho Farrington
   norm_wk_mean_k <- df_norm_k %>%
     group_by(Epi_Week) %>%
     summarise(mean_cases = round(mean(Cases, na.rm = TRUE)), .groups = "drop") %>%
@@ -485,7 +431,7 @@ for (yr in test_years) {
   dp_pad  <- sts2disProg(sts_pad)
 
   # --- NHÓM 1: HISTORICAL ONLY ---
-  thr_cdc      <- calc_cdc(df_h_custom, df_t_custom)
+  thr_mean2sd  <- calc_cdc(df_h_custom, df_t_custom)
   thr_serfling <- calc_serfling(df_h_custom, df_t_custom)
 
   ctrl_farr <- list(range = eval_range_pad, b = n_norm_k, w = 3)
@@ -508,8 +454,8 @@ for (yr in test_years) {
   out_ears_c3 <- run_surv_algo(earsC(sts_hist, control = list(range = eval_range_hist, method = "C3")))
 
   single_runs <- list(
-    list(group = grp_hist, family = "CDC", id = "CDC", scen = "Mặc định",
-         out = list(upperbound = thr_cdc, alarm = as.integer(df_te_k$Cases > thr_cdc))),
+    list(group = grp_hist, family = "Mean+2SD", id = "Mean+2SD", scen = "Mặc định",
+         out = list(upperbound = thr_mean2sd, alarm = as.integer(df_te_k$Cases > thr_mean2sd))),
     list(group = grp_hist, family = "Serfling", id = "Serfling", scen = "Mặc định",
          out = list(upperbound = thr_serfling, alarm = as.integer(df_te_k$Cases > thr_serfling))),
     list(group = grp_hist, family = "Farrington", id = "Farrington", scen = paste0("b = ", n_norm_k, ", w = 3"),
@@ -548,8 +494,6 @@ for (yr in test_years) {
       Expected = df_te_k$Expected,
       Gold_Thr_Upper = df_te_k$Gold_Thr_Upper,
       Gold_Upper = df_te_k$Gold_Upper,
-      Gold_Thr_Raw = df_te_k$Gold_Thr_Raw,
-      Gold_Raw = df_te_k$Gold_Raw,
       Algo_Group = item$group,
       Algo_Family = item$family,
       Algo_ID = item$id,
@@ -590,8 +534,6 @@ for (yr in test_years) {
         Expected = df_te_k$Expected,
         Gold_Thr_Upper = df_te_k$Gold_Thr_Upper,
         Gold_Upper = df_te_k$Gold_Upper,
-        Gold_Thr_Raw = df_te_k$Gold_Thr_Raw,
-        Gold_Raw = df_te_k$Gold_Raw,
         Algo_Group = grp_hybrid,
         Algo_Family = cv$family,
         Algo_ID = paste0(cv$family, " (", sc_id, ")"),
@@ -611,74 +553,18 @@ weekly_all_df <- bind_rows(weekly_list) %>%
   ) %>%
   mutate(Year_Label = factor(Year_Label, levels = year_label_levels))
 
-# Tính bảng chỉ số Cách 2 (từng năm) và Cách 1 (gộp 260 tuần) cho cả 2 chuẩn tham chiếu
-compute_both_tiers <- function(mode_key) {
-  g_col <- ifelse(mode_key == "upper", "Gold_Upper", "Gold_Raw")
+yearly_all_df <- weekly_all_df %>%
+  group_by(Target_Year, Year_Status, Short_Status, Year_Label, N_Baseline, Algo_Group, Algo_Family, Algo_ID, Scenario) %>%
+  summarise(
+    Zero_UB_Weeks = sum(!is.na(Threshold) & Threshold == 0),
+    calc_yearly_metrics(Actual_Cases, Gold_Upper, Alarm, Year_Status, min_consec = 3L),
+    .groups = "drop"
+  )
 
-  yearly_df <- weekly_all_df %>%
-    group_by(Target_Year, Year_Status, Short_Status, Year_Label, N_Baseline, Algo_Group, Algo_Family, Algo_ID, Scenario) %>%
-    summarise(
-      Zero_UB_Weeks = sum(!is.na(Threshold) & Threshold == 0),
-      calc_yearly_metrics(Actual_Cases, .data[[g_col]], Alarm, Year_Status, min_consec = 3L),
-      .groups = "drop"
-    ) %>%
-    mutate(Gold_Mode = mode_key)
-
-  n_epi_total    <- sum(year_label_map$Year_Status == "Bất thường (Cao)")
-  n_nonepi_total <- sum(year_label_map$Year_Status != "Bất thường (Cao)")
-
-  pooled_df <- yearly_df %>%
-    group_by(Gold_Mode, Algo_Group, Algo_Family, Algo_ID, Scenario = ifelse(grepl("CUSUM", Algo_Family), Scenario, "Mặc định")) %>%
-    summarise(
-      TP = sum(TP, na.rm = TRUE),
-      FP = sum(FP, na.rm = TRUE),
-      TN = sum(TN, na.rm = TRUE),
-      FN = sum(FN, na.rm = TRUE),
-      Alert_Weeks = sum(Alert_Weeks, na.rm = TRUE),
-      Zero_UB_Weeks = sum(Zero_UB_Weeks, na.rm = TRUE),
-      Detected_Epi_N = sum(Year_Status == "Bất thường (Cao)" & !is.na(First_Alert)),
-      Detected_Epi = paste0(sum(Year_Status == "Bất thường (Cao)" & !is.na(First_Alert)), "/", n_epi_total),
-      FA_NonEpi_Yrs_N = sum(Year_Status != "Bất thường (Cao)" & !is.na(First_Alert)),
-      FA_NonEpi_Yrs = paste0(sum(Year_Status != "Bất thường (Cao)" & !is.na(First_Alert)), "/", n_nonepi_total),
-      FP_NonEpi_Wks = sum(FP[Year_Status != "Bất thường (Cao)"], na.rm = TRUE),
-      Delay_Summary = med_minmax_fmt(Detection_Delay[Year_Status == "Bất thường (Cao)"]),
-      Lead_Summary  = med_minmax_fmt(Lead_Time_Peak[Year_Status == "Bất thường (Cao)"]),
-      .groups = "drop"
-    ) %>%
-    mutate(
-      Se = ifelse((TP + FN) > 0, TP / (TP + FN), NA_real_),
-      Sp = ifelse((TN + FP) > 0, TN / (TN + FP), NA_real_),
-      PPV = ifelse((TP + FP) > 0, TP / (TP + FP), NA_real_),
-      NPV = ifelse((TN + FN) > 0, TN / (TN + FN), NA_real_),
-      F1 = ifelse((2 * TP + FP + FN) > 0, 2 * TP / (2 * TP + FP + FN), 0),
-      Youden_J = ifelse(!is.na(Se) & !is.na(Sp), Se + Sp - 1, NA_real_),
-      Se_CI = mapply(wilson_ci_fmt, TP, TP + FN),
-      Sp_CI = mapply(wilson_ci_fmt, TN, TN + FP)
-    )
-
-  list(yearly = yearly_df, pooled = pooled_df)
-}
-
-res_upper <- compute_both_tiers("upper")
-res_raw   <- compute_both_tiers("raw")
-
-yearly_all_df <- bind_rows(res_upper$yearly, res_raw$yearly)
-pooled_all_df <- bind_rows(res_upper$pooled, res_raw$pooled)
-
-# Hàm trích xuất số liệu động cho văn bản nhận định
-p_fmt <- function(algo_id, mode_key, col, digits = 3) {
-  val <- pooled_all_df %>%
-    dplyr::filter(Algo_ID == algo_id, Gold_Mode == mode_key) %>%
-    pull(all_of(col))
-  if (length(val) == 0 || is.na(val[1])) return("-")
-  if (is.character(val[1])) return(val[1])
-  if (digits == 0) return(as.character(round(val[1])))
-  formatC(val[1], format = "f", digits = digits)
-}
-
-y_fmt <- function(algo_id, yr, mode_key, col, digits = 3) {
+# Hàm trích xuất số liệu động theo từng năm cho văn bản nhận định
+y_fmt <- function(algo_id, yr, col, digits = 3) {
   val <- yearly_all_df %>%
-    dplyr::filter(Algo_ID == algo_id, Target_Year == yr, Gold_Mode == mode_key) %>%
+    dplyr::filter(Algo_ID == algo_id, Target_Year == yr) %>%
     pull(all_of(col))
   if (length(val) == 0 || is.na(val[1])) return("-")
   if (is.character(val[1])) return(val[1])
@@ -688,52 +574,24 @@ y_fmt <- function(algo_id, yr, mode_key, col, digits = 3) {
 
 # --- HÀM XUẤT BẢNG VÀ BIỂU ĐỒ ---
 
-render_single_pooled <- function(family_name, mode_key) {
-  pooled_all_df %>%
-    dplyr::filter(Algo_Family == family_name, Gold_Mode == mode_key) %>%
-    dplyr::select(
-      Algo_ID, Se_CI, Sp_CI, PPV, NPV, F1, Youden_J,
-      Alert_Weeks, Detected_Epi, FA_NonEpi_Yrs, Delay_Summary, Lead_Summary
-    ) %>%
-    gt() %>%
-    cols_label(
-      Algo_ID = "Thuật toán",
-      Se_CI = "Se (95% CI)",
-      Sp_CI = "Sp (95% CI)",
-      PPV = "PPV",
-      NPV = "NPV",
-      F1 = "F1-score",
-      Youden_J = "Youden's J",
-      Alert_Weeks = "Tuần báo (/260)",
-      Detected_Epi = "Phát hiện dịch",
-      FA_NonEpi_Yrs = "Năm báo giả (>=3w)",
-      Delay_Summary = "Độ trễ: TV (Min-Max)",
-      Lead_Summary = "Trước đỉnh: TV (Min-Max)"
-    ) %>%
-    fmt_number(columns = c(PPV, NPV, F1, Youden_J), decimals = 3) %>%
-    fmt_number(columns = Alert_Weeks, decimals = 0) %>%
-    sub_missing(everything(), missing_text = "-") %>%
-    cols_align(align = "center", columns = -Algo_ID) %>%
-    tab_options(table.font.size = px(12.5))
-}
-
-render_single_yearly <- function(family_name, mode_key) {
+render_single_yearly <- function(family_name) {
   yearly_all_df %>%
-    dplyr::filter(Algo_Family == family_name, Gold_Mode == mode_key) %>%
+    dplyr::filter(Algo_Family == family_name) %>%
     arrange(Target_Year) %>%
     dplyr::select(
-      Target_Year, Short_Status, N_Baseline, Se, Sp, FAR, PPV, F1, Youden_J,
+      Target_Year, Short_Status, N_Baseline, Se, Sp, FPR, PPV, NPV, F1, Youden_J,
       Alert_Weeks, First_Alert, Last_Alert, Detection_Delay, Lead_Time_Peak
     ) %>%
     gt() %>%
     cols_label(
       Target_Year = "Chu kỳ",
       Short_Status = "Loại năm",
-      N_Baseline = "Số năm nền",
+      N_Baseline = "Nền",
       Se = "Se",
       Sp = "Sp",
-      FAR = "FAR",
+      FPR = "FPR",
       PPV = "PPV",
+      NPV = "NPV",
       F1 = "F1",
       Youden_J = "J",
       Alert_Weeks = "Tuần báo",
@@ -742,7 +600,7 @@ render_single_yearly <- function(family_name, mode_key) {
       Detection_Delay = "Độ trễ",
       Lead_Time_Peak = "Trước đỉnh"
     ) %>%
-    fmt_number(columns = c(Se, Sp, FAR, PPV, F1, Youden_J), decimals = 3) %>%
+    fmt_number(columns = c(Se, Sp, FPR, PPV, NPV, F1, Youden_J), decimals = 3) %>%
     fmt_number(columns = c(N_Baseline, Alert_Weeks, First_Alert, Last_Alert, Detection_Delay, Lead_Time_Peak), decimals = 0) %>%
     sub_missing(everything(), missing_text = "-") %>%
     cols_align(align = "center", columns = -Target_Year) %>%
@@ -754,48 +612,16 @@ render_single_yearly <- function(family_name, mode_key) {
       style = list(cell_fill(color = "#FEF3C7"), cell_text(color = "#92400E", weight = "bold")),
       locations = cells_body(columns = Short_Status, rows = Short_Status == "Thấp")
     ) %>%
-    tab_options(table.font.size = px(12.5))
-}
-
-render_cusum_pooled <- function(family_name, mode_key) {
-  pooled_all_df %>%
-    dplyr::filter(Algo_Family == family_name, Gold_Mode == mode_key) %>%
-    mutate(Scenario = factor(Scenario, levels = kh_grid$Scenario_Label)) %>%
-    arrange(Scenario) %>%
-    dplyr::select(
-      Scenario, Se_CI, Sp_CI, PPV, NPV, F1, Youden_J,
-      Alert_Weeks, Zero_UB_Weeks, Detected_Epi, FA_NonEpi_Yrs, Delay_Summary, Lead_Summary
-    ) %>%
-    gt() %>%
-    cols_label(
-      Scenario = "Cấu hình (k, h)",
-      Se_CI = "Se (95% CI)",
-      Sp_CI = "Sp (95% CI)",
-      PPV = "PPV",
-      NPV = "NPV",
-      F1 = "F1-score",
-      Youden_J = "Youden's J",
-      Alert_Weeks = "Tuần báo",
-      Zero_UB_Weeks = "Ngưỡng = 0",
-      Detected_Epi = "Phát hiện dịch",
-      FA_NonEpi_Yrs = "Năm báo giả",
-      Delay_Summary = "Độ trễ: TV (Min-Max)",
-      Lead_Summary = "Trước đỉnh: TV (Min-Max)"
-    ) %>%
-    fmt_number(columns = c(PPV, NPV, F1, Youden_J), decimals = 3) %>%
-    fmt_number(columns = c(Alert_Weeks, Zero_UB_Weeks), decimals = 0) %>%
-    sub_missing(everything(), missing_text = "-") %>%
-    cols_align(align = "center", columns = -Scenario) %>%
     tab_options(table.font.size = px(12))
 }
 
-render_cusum_yearly <- function(family_name, mode_key) {
+render_cusum_yearly <- function(family_name) {
   yearly_all_df %>%
-    dplyr::filter(Algo_Family == family_name, Gold_Mode == mode_key) %>%
+    dplyr::filter(Algo_Family == family_name) %>%
     mutate(Scenario = factor(Scenario, levels = kh_grid$Scenario_Label)) %>%
     arrange(Target_Year, Scenario) %>%
     dplyr::select(
-      Year_Label, Scenario, Se, Sp, FAR, PPV, F1, Youden_J,
+      Year_Label, Scenario, Se, Sp, FPR, PPV, NPV, F1, Youden_J,
       Alert_Weeks, Zero_UB_Weeks, First_Alert, Detection_Delay, Lead_Time_Peak
     ) %>%
     gt(groupname_col = "Year_Label") %>%
@@ -803,8 +629,9 @@ render_cusum_yearly <- function(family_name, mode_key) {
       Scenario = "Cấu hình (k, h)",
       Se = "Se",
       Sp = "Sp",
-      FAR = "FAR",
+      FPR = "FPR",
       PPV = "PPV",
+      NPV = "NPV",
       F1 = "F1",
       Youden_J = "J",
       Alert_Weeks = "Tuần báo",
@@ -813,101 +640,52 @@ render_cusum_yearly <- function(family_name, mode_key) {
       Detection_Delay = "Độ trễ",
       Lead_Time_Peak = "Trước đỉnh"
     ) %>%
-    fmt_number(columns = c(Se, Sp, FAR, PPV, F1, Youden_J), decimals = 3) %>%
+    fmt_number(columns = c(Se, Sp, FPR, PPV, NPV, F1, Youden_J), decimals = 3) %>%
     fmt_number(columns = c(Alert_Weeks, Zero_UB_Weeks, First_Alert, Detection_Delay, Lead_Time_Peak), decimals = 0) %>%
     sub_missing(everything(), missing_text = "-") %>%
     cols_align(align = "center", columns = -Scenario) %>%
     tab_options(table.font.size = px(12))
 }
 
-plot_single_algo <- function(family_name, mode_key) {
-  g_thr_col <- ifelse(mode_key == "upper", "Gold_Thr_Upper", "Gold_Thr_Raw")
-  g_lbl <- ifelse(mode_key == "upper", "Kỳ vọng trên Robust STL", "Kỳ vọng thô Robust STL")
-
+plot_single_algo <- function(family_name) {
   df_p <- weekly_all_df %>%
-    dplyr::filter(Algo_Family == family_name) %>%
-    mutate(Ref_Thr = .data[[g_thr_col]])
-
-  color_vals <- setNames(c("#DC2626", "#1D4ED8"), c("Ngưỡng thuật toán", g_lbl))
-  ltype_vals <- setNames(c("solid", "dashed"), c("Ngưỡng thuật toán", g_lbl))
+    dplyr::filter(Algo_Family == family_name)
 
   ggplot(df_p, aes(x = Epi_Week)) +
     geom_col(aes(y = Actual_Cases, fill = "Số ca thực tế"), width = 0.85, alpha = 0.45) +
-    geom_line(aes(y = Ref_Thr, color = g_lbl, linetype = g_lbl), linewidth = 0.85) +
+    geom_line(aes(y = Gold_Thr_Upper, color = "Ngưỡng chuẩn Robust STL (Upper)", linetype = "Ngưỡng chuẩn Robust STL (Upper)"), linewidth = 0.85) +
     geom_line(aes(y = Threshold, color = "Ngưỡng thuật toán", linetype = "Ngưỡng thuật toán"), linewidth = 1.0) +
     facet_wrap(~ Year_Label, ncol = 3, scales = "free_y") +
     scale_fill_manual(name = NULL, values = c("Số ca thực tế" = "#64748B")) +
-    scale_color_manual(name = NULL, values = color_vals) +
-    scale_linetype_manual(name = NULL, values = ltype_vals) +
+    scale_color_manual(name = NULL, values = c("Ngưỡng thuật toán" = "#DC2626", "Ngưỡng chuẩn Robust STL (Upper)" = "#1D4ED8")) +
+    scale_linetype_manual(name = NULL, values = c("Ngưỡng thuật toán" = "solid", "Ngưỡng chuẩn Robust STL (Upper)" = "dashed")) +
     scale_x_continuous(breaks = seq(0, 52, by = 10)) +
     labs(x = "Tuần dịch tễ (1 = Tuần 16)", y = "Số ca mắc") +
     theme_eval_report()
 }
 
-plot_cusum_algo <- function(family_name, mode_key) {
-  g_thr_col <- ifelse(mode_key == "upper", "Gold_Thr_Upper", "Gold_Thr_Raw")
-  g_lbl <- ifelse(mode_key == "upper", "Kỳ vọng trên Robust STL", "Kỳ vọng thô Robust STL")
-
+plot_cusum_algo <- function(family_name) {
   df_p <- weekly_all_df %>%
     dplyr::filter(Algo_Family == family_name) %>%
-    mutate(
-      Ref_Thr = .data[[g_thr_col]],
-      Scenario = factor(Scenario, levels = kh_grid$Scenario_Label)
-    )
-
-  color_vals <- setNames(c("#DC2626", "#1D4ED8"), c("Ngưỡng thuật toán", g_lbl))
-  ltype_vals <- setNames(c("solid", "dashed"), c("Ngưỡng thuật toán", g_lbl))
+    mutate(Scenario = factor(Scenario, levels = kh_grid$Scenario_Label))
 
   ggplot(df_p, aes(x = Epi_Week)) +
     geom_col(aes(y = Actual_Cases, fill = "Số ca thực tế"), width = 0.85, alpha = 0.45) +
-    geom_line(aes(y = Ref_Thr, color = g_lbl, linetype = g_lbl), linewidth = 0.8) +
+    geom_line(aes(y = Gold_Thr_Upper, color = "Ngưỡng chuẩn Robust STL (Upper)", linetype = "Ngưỡng chuẩn Robust STL (Upper)"), linewidth = 0.8) +
     geom_line(aes(y = Threshold, color = "Ngưỡng thuật toán", linetype = "Ngưỡng thuật toán"), linewidth = 0.95) +
     facet_grid(Scenario ~ Year_Label, scales = "free_y") +
     scale_fill_manual(name = NULL, values = c("Số ca thực tế" = "#64748B")) +
-    scale_color_manual(name = NULL, values = color_vals) +
-    scale_linetype_manual(name = NULL, values = ltype_vals) +
+    scale_color_manual(name = NULL, values = c("Ngưỡng thuật toán" = "#DC2626", "Ngưỡng chuẩn Robust STL (Upper)" = "#1D4ED8")) +
+    scale_linetype_manual(name = NULL, values = c("Ngưỡng thuật toán" = "solid", "Ngưỡng chuẩn Robust STL (Upper)" = "dashed")) +
     scale_x_continuous(breaks = c(1, 15, 30, 45)) +
     labs(x = "Tuần dịch tễ (1 = Tuần 16)", y = "Số ca mắc") +
     theme_eval_report() +
     theme(strip.text.x = element_text(color = "black", size = 12, face = "bold"))
 }
 
-render_pooled_ranking <- function(mode_key) {
-  pooled_all_df %>%
-    dplyr::filter(Gold_Mode == mode_key) %>%
-    arrange(desc(F1), desc(Youden_J)) %>%
-    dplyr::select(
-      Algo_Group, Algo_ID, Se_CI, Sp_CI, PPV, NPV, F1, Youden_J,
-      Detected_Epi, FA_NonEpi_Yrs, Delay_Summary, Lead_Summary
-    ) %>%
-    gt() %>%
-    cols_label(
-      Algo_Group = "Nhóm thuật toán",
-      Algo_ID = "Thuật toán",
-      Se_CI = "Se (95% CI)",
-      Sp_CI = "Sp (95% CI)",
-      PPV = "PPV",
-      NPV = "NPV",
-      F1 = "F1-score",
-      Youden_J = "Youden's J",
-      Detected_Epi = "Phát hiện dịch",
-      FA_NonEpi_Yrs = "Năm báo giả (>=3w)",
-      Delay_Summary = "Độ trễ: TV (Min-Max)",
-      Lead_Summary = "Trước đỉnh: TV (Min-Max)"
-    ) %>%
-    fmt_number(columns = c(PPV, NPV, F1, Youden_J), decimals = 3) %>%
-    sub_missing(everything(), missing_text = "-") %>%
-    cols_align(align = "center", columns = -c(Algo_Group, Algo_ID)) %>%
-    tab_style(
-      style = list(cell_fill(color = "#DCFCE7"), cell_text(weight = "bold")),
-      locations = cells_body(rows = 1:3)
-    ) %>%
-    tab_options(table.font.size = px(12))
-}
-
 algo_order_plot <- c(
   # Historical only
-  "CDC", "Serfling", "Farrington", "Farrington Flexible", "Bayes3", "RKI3",
+  "Mean+2SD", "Serfling", "Farrington", "Farrington Flexible", "Bayes3", "RKI3",
   # Historical + Current
   "Bayes2", "RKI2",
   "CUSUM NegBin (k=2.00, h=5.00)", "CUSUM NegBin (k=1.50, h=4.00)", "CUSUM NegBin (k=1.04, h=2.26)",
@@ -917,114 +695,10 @@ algo_order_plot <- c(
   "Bayes1", "RKI1", "EARS C3", "EARS C2", "EARS C1"
 )
 
-# Biểu đồ tổng hợp Cách 1 (Gộp 260 tuần): Heatmap 6 chỉ số + Panel Timeliness (trên 2 năm dịch)
-plot_comprehensive_pooled <- function(mode_key) {
-  df_heat <- pooled_all_df %>%
-    dplyr::filter(Gold_Mode == mode_key) %>%
-    dplyr::select(Algo_Group, Algo_ID, Se, Sp, PPV, NPV, F1, Youden_J) %>%
-    pivot_longer(
-      cols = c(Se, Sp, PPV, NPV, F1, Youden_J),
-      names_to = "Metric",
-      values_to = "Value"
-    ) %>%
-    mutate(
-      Algo_ID = factor(Algo_ID, levels = rev(algo_order_plot)),
-      Algo_Group = factor(Algo_Group, levels = group_levels),
-      Metric = factor(
-        Metric,
-        levels = c("Se", "Sp", "PPV", "NPV", "F1", "Youden_J"),
-        labels = c("Se", "Sp", "PPV", "NPV", "F1", "J")
-      ),
-      Label = ifelse(is.na(Value), "-", sprintf("%.2f", Value)),
-      Text_Col = ifelse(!is.na(Value) & Value >= 0.78, "white", "black")
-    )
-
-  p_heat <- ggplot(df_heat, aes(x = Metric, y = Algo_ID, fill = Value)) +
-    geom_tile(color = "white", linewidth = 0.5) +
-    geom_text(aes(label = Label, color = Text_Col), size = 4.2, fontface = "bold") +
-    scale_color_identity(guide = "none") +
-    scale_fill_gradient2(
-      name = "Giá trị chỉ số",
-      low = "#FEE2E2", mid = "#FEF3C7", high = "#15803D",
-      midpoint = 0.55, limits = c(0, 1), oob = scales::squish,
-      na.value = "#F1F5F9", breaks = seq(0, 1, by = 0.25)
-    ) +
-    facet_grid(Algo_Group ~ ., scales = "free_y", space = "free_y") +
-    labs(x = "Chỉ số phân loại (Gộp 260 tuần)", y = NULL) +
-    theme_eval_report() +
-    theme(
-      panel.grid = element_blank(),
-      axis.text.x = element_text(color = "black", size = 14, face = "bold"),
-      axis.text.y = element_text(color = "black", size = 13.5),
-      strip.text.y = element_blank(),
-      strip.background.y = element_blank(),
-      legend.key.width = unit(1.3, "cm")
-    )
-
-  df_time <- yearly_all_df %>%
-    dplyr::filter(Gold_Mode == mode_key, Year_Status == "Bất thường (Cao)") %>%
-    group_by(Algo_Group, Algo_ID) %>%
-    summarise(
-      Med_Delay = safe_stat(Detection_Delay, median),
-      Min_Delay = safe_stat(Detection_Delay, min),
-      Max_Delay = safe_stat(Detection_Delay, max),
-      Med_Lead  = safe_stat(Lead_Time_Peak, median),
-      Min_Lead  = safe_stat(Lead_Time_Peak, min),
-      Max_Lead  = safe_stat(Lead_Time_Peak, max),
-      .groups = "drop"
-    ) %>%
-    pivot_longer(
-      cols = -c(Algo_Group, Algo_ID),
-      names_to = c("Stat", "Indicator"),
-      names_sep = "_",
-      values_to = "Weeks"
-    ) %>%
-    pivot_wider(names_from = Stat, values_from = Weeks) %>%
-    mutate(
-      Algo_ID = factor(Algo_ID, levels = rev(algo_order_plot)),
-      Algo_Group = factor(Algo_Group, levels = group_levels),
-      Indicator = factor(
-        Indicator,
-        levels = c("Delay", "Lead"),
-        labels = c("Độ trễ: TV (Min-Max)", "Trước đỉnh: TV (Min-Max)")
-      )
-    )
-
-  p_time <- ggplot(df_time, aes(y = Algo_ID, color = Indicator, shape = Indicator)) +
-    geom_vline(xintercept = 0, color = "black", linetype = "dashed", linewidth = 0.65) +
-    geom_linerange(
-      aes(xmin = Min, xmax = Max),
-      position = position_dodge(width = 0.55),
-      linewidth = 1.0, alpha = 0.85, na.rm = TRUE
-    ) +
-    geom_point(
-      aes(x = Med),
-      position = position_dodge(width = 0.55),
-      size = 3.2, na.rm = TRUE
-    ) +
-    facet_grid(Algo_Group ~ ., scales = "free_y", space = "free_y") +
-    scale_color_manual(
-      name = NULL,
-      values = c("Độ trễ: TV (Min-Max)" = "#D97706", "Trước đỉnh: TV (Min-Max)" = "#0F766E")
-    ) +
-    scale_shape_manual(name = NULL, values = c(16, 17)) +
-    labs(x = "Số tuần (2 năm dịch cao)", y = NULL) +
-    theme_eval_report() +
-    theme(
-      axis.text.y = element_blank(),
-      axis.ticks.y = element_blank(),
-      strip.text.y = element_text(color = "black", size = 13.5, face = "bold")
-    )
-
-  (p_heat + p_time) +
-    plot_layout(widths = c(1.5, 1.0), guides = "collect") &
-    theme(legend.position = "bottom")
-}
-
-# Biểu đồ tổng hợp Cách 2A: Hiệu suất trên 2 năm dịch bất thường cao (2022-2023, 2025-2026)
-plot_comprehensive_epi_years <- function(mode_key) {
+# Biểu đồ tổng hợp 1: Hiệu suất trên 2 năm dịch bất thường cao (2022-2023, 2025-2026)
+plot_comprehensive_epi_years <- function() {
   df_y <- yearly_all_df %>%
-    dplyr::filter(Gold_Mode == mode_key, Year_Status == "Bất thường (Cao)") %>%
+    dplyr::filter(Year_Status == "Bất thường (Cao)") %>%
     dplyr::select(
       Year_Label, Algo_Group, Algo_ID,
       Se, Sp, PPV, NPV, F1, Youden_J, Detection_Delay, Lead_Time_Peak
@@ -1077,10 +751,10 @@ plot_comprehensive_epi_years <- function(mode_key) {
     )
 }
 
-# Biểu đồ tổng hợp Cách 2B: Kiểm định báo động giả trên 3 năm không dịch (2021-2022, 2023-2024, 2024-2025)
-plot_comprehensive_nonepi_years <- function(mode_key) {
+# Biểu đồ tổng hợp 2: Kiểm định dương tính giả trên 3 năm không dịch (2021-2022, 2023-2024, 2024-2025)
+plot_comprehensive_nonepi_years <- function() {
   df_ne <- yearly_all_df %>%
-    dplyr::filter(Gold_Mode == mode_key, Year_Status != "Bất thường (Cao)") %>%
+    dplyr::filter(Year_Status != "Bất thường (Cao)") %>%
     mutate(
       Algo_ID = factor(Algo_ID, levels = rev(algo_order_plot)),
       Algo_Group = factor(Algo_Group, levels = group_levels),
@@ -1093,11 +767,11 @@ plot_comprehensive_nonepi_years <- function(mode_key) {
       Col = "Sp", Fill_Val = Sp,
       Label = ifelse(is.na(Sp), "-", sprintf("%.2f", Sp))
     )
-  df_far <- df_ne %>%
+  df_fpr <- df_ne %>%
     transmute(
       Year_Label, Algo_Group, Algo_ID,
-      Col = "FAR", Fill_Val = 1 - FAR,
-      Label = ifelse(is.na(FAR), "-", sprintf("%.2f", FAR))
+      Col = "FPR", Fill_Val = 1 - FPR,
+      Label = ifelse(is.na(FPR), "-", sprintf("%.2f", FPR))
     )
   df_fp <- df_ne %>%
     transmute(
@@ -1106,9 +780,9 @@ plot_comprehensive_nonepi_years <- function(mode_key) {
       Label = Wks_Label
     )
 
-  df_plot <- bind_rows(df_sp, df_far, df_fp) %>%
+  df_plot <- bind_rows(df_sp, df_fpr, df_fp) %>%
     mutate(
-      Col = factor(Col, levels = c("Sp", "FAR", "Tuần FP")),
+      Col = factor(Col, levels = c("Sp", "FPR", "Tuần FP")),
       Text_Col = ifelse(!is.na(Fill_Val) & Fill_Val >= 0.82, "white", "black")
     )
 
@@ -1118,13 +792,13 @@ plot_comprehensive_nonepi_years <- function(mode_key) {
     geom_text(aes(label = Label, color = Text_Col), size = 4.2, fontface = "bold") +
     scale_color_identity(guide = "none") +
     scale_fill_gradient2(
-      name = "Mức độ kiểm soát báo động giả (Sp / 1 - FAR)",
+      name = "Mức độ kiểm soát dương tính giả (Sp / 1 - FPR)",
       low = "#FEE2E2", mid = "#FEF3C7", high = "#15803D",
       midpoint = 0.70, limits = c(0, 1), oob = scales::squish,
       na.value = "#F1F5F9", breaks = seq(0, 1, by = 0.25)
     ) +
     facet_grid(Algo_Group ~ Year_Label, scales = "free_y", space = "free_y") +
-    labs(x = "(*: có chuỗi báo động giả bền vững >= 3 tuần liên tiếp)", y = NULL) +
+    labs(x = "(*: có chuỗi cảnh báo dương tính giả bền vững >= 3 tuần liên tiếp)", y = NULL) +
     theme_eval_report() +
     theme(
       panel.grid = element_blank(),
@@ -1138,124 +812,44 @@ plot_comprehensive_nonepi_years <- function(mode_key) {
 }
 ```
 
-```{r}
-#| label: step4-five-level-framework
-#| include: false
-
-# Kiểm định thực nghiệm Khung phân tầng 5 mức độ nguy cơ trên 5 năm tiến cứu (260 tuần)
-# Bộ lõi 3 nhóm:
-#   Nhóm 1 (Current only): EARS C3, Bayes1
-#   Nhóm 2 (Historical + Current): Bayes2
-#   Nhóm 3 (Historical only): Farrington Flexible, CDC, RKI3
-core_algos <- c("EARS C3", "Bayes1", "Bayes2", "Farrington Flexible", "CDC", "RKI3")
-
-risk_levels_order <- c(
-  "Mức 1: Rất thấp",
-  "Mức 2: Thấp",
-  "Mức 3: Trung bình",
-  "Mức 4: Cao",
-  "Mức 5: Rất cao"
-)
-
-risk_weekly_list <- list()
-
-for (yr in test_years) {
-  df_base <- stl_weekly_oos %>%
-    dplyr::filter(Epi_Year == yr) %>%
-    arrange(Epi_Week)
-
-  piv_al <- weekly_all_df %>%
-    dplyr::filter(Target_Year == yr, Algo_ID %in% core_algos) %>%
-    dplyr::select(Epi_Week, Algo_ID, Alarm) %>%
-    pivot_wider(names_from = Algo_ID, values_from = Alarm) %>%
-    arrange(Epi_Week)
-
-  al_ears3 <- replace_na(piv_al[["EARS C3"]], 0L)
-  al_b1    <- replace_na(piv_al[["Bayes1"]], 0L)
-  al_b2    <- replace_na(piv_al[["Bayes2"]], 0L)
-  al_ff    <- replace_na(piv_al[["Farrington Flexible"]], 0L)
-  al_cdc   <- replace_na(piv_al[["CDC"]], 0L)
-  al_rki3  <- replace_na(piv_al[["RKI3"]], 0L)
-
-  # Cờ bền vững trực tuyến (>= 3 tuần liên tiếp kết thúc tại tuần t)
-  s_ears3 <- calc_online_sustained(al_ears3, 3L)
-  s_b1    <- calc_online_sustained(al_b1, 3L)
-  s_b2    <- calc_online_sustained(al_b2, 3L)
-  s_ff    <- calc_online_sustained(al_ff, 3L)
-  s_cdc   <- calc_online_sustained(al_cdc, 3L)
-  s_rki3  <- calc_online_sustained(al_rki3, 3L)
-
-  g1_cnt <- al_ears3 + al_b1
-  g1_any <- as.integer(g1_cnt >= 1L)
-  g1_sig <- as.integer((g1_cnt == 2L) | (s_ears3 == 1L) | (s_b1 == 1L))
-
-  g2_al   <- al_b2
-  g2_sust <- s_b2
-
-  g3_cnt   <- al_ff + al_cdc + al_rki3
-  g3_sust1 <- as.integer((s_ff == 1L) | (s_cdc == 1L) | (s_rki3 == 1L))
-  g3_sust2 <- calc_online_sustained(as.integer(g3_cnt >= 2L), 3L)
-  g3_sust3 <- calc_online_sustained(as.integer(g3_cnt == 3L), 3L)
-
-  above_bw <- df_base$Cases > df_base$Expected
-
-  risk_vec <- case_when(
-    # Mức 5 (Rất cao): Nhóm 3 đồng thuận bền vững (>=2/3 liên tiếp >=3w) + Nhóm 2 cảnh báo + (Nhóm 1 cảnh báo hoặc 3/3 Nhóm 3 bền vững >=3w)
-    (g3_sust2 == 1L) & (g2_al == 1L) & ((g1_any == 1L) | (g3_sust3 == 1L)) ~ "Mức 5: Rất cao",
-    # Mức 4 (Cao): Nhóm 3 đồng thuận bền vững (>=2/3 liên tiếp >=3w), hoặc Nhóm 2 bền vững + >=1/3 Nhóm 3 bền vững
-    (g3_sust2 == 1L) | ((g2_sust == 1L) & (g3_sust1 == 1L))                ~ "Mức 4: Cao",
-    # Mức 3 (Trung bình): Số ca vượt nền lưu hành B_w kèm tín hiệu tăng tốc Nhóm 1 / chuyển tiếp Nhóm 2 / cảnh báo sớm Nhóm 3
-    above_bw & ((g1_sig == 1L) | (g2_sust == 1L) | (g3_sust1 == 1L) | (g3_cnt >= 2L)) ~ "Mức 3: Trung bình",
-    # Mức 2 (Thấp): Số ca vượt B_w hoặc có tín hiệu cảnh báo đơn lẻ/chưa vượt B_w
-    above_bw | ((g1_cnt + g2_al + g3_cnt) >= 1L)                           ~ "Mức 2: Thấp",
-    # Mức 1 (Rất thấp): Số ca <= B_w và không có thuật toán nào phát tín hiệu
-    TRUE                                                                    ~ "Mức 1: Rất thấp"
-  )
-
-  risk_weekly_list[[yr]] <- df_base %>%
-    mutate(
-      Risk_Level = factor(risk_vec, levels = risk_levels_order),
-      G1_Count = g1_cnt,
-      G2_Alarm = g2_al,
-      G3_Count = g3_cnt
-    )
-}
-
-risk_weekly_df <- bind_rows(risk_weekly_list) %>%
-  left_join(
-    year_label_map %>% dplyr::select(Epi_Year, Short_Status, Year_Label),
-    by = "Epi_Year"
-  ) %>%
-  mutate(Year_Label = factor(Year_Label, levels = year_label_levels))
-
-risk_dist_summary <- risk_weekly_df %>%
-  count(Epi_Year, Year_Status, Risk_Level, .drop = FALSE) %>%
-  pivot_wider(names_from = Risk_Level, values_from = n, values_fill = 0L) %>%
-  arrange(Epi_Year)
-```
-
 # Phương pháp và chuẩn tham chiếu tiến cứu Robust STL
 
-## Thiết lập chuỗi thời gian và phân loại chu kỳ dịch cuốn chiếu
+## Chuẩn hóa chuỗi thời gian dịch tễ
 
-Chu kỳ dịch tễ của Sốt xuất huyết được chuẩn hóa từ **Tuần 16 của năm $t$ đến Tuần 15 của năm $t+1$** (`Epi_Week` từ 1 đến 52) trên chuỗi liên tục gồm 10 chu kỳ hoàn chỉnh (`2016-2017` đến `2025-2026`, tổng cộng 520 tuần).
+Số liệu giám sát Sốt xuất huyết theo tuần tại TP.HCM được tổ chức theo chu kỳ dịch tễ từ **Tuần 16 của năm $t$ đến Tuần 15 của năm $t+1$** (`Epi_Week` đánh số từ 1 đến 52), gồm 10 chu kỳ hoàn chỉnh từ `2016-2017` đến `2025-2026` (520 tuần). Mốc phân tách tại Tuần 16 tương ứng giai đoạn đáy cuối mùa khô, giúp mỗi đợt bùng phát mùa mưa nằm trọn vẹn trong một chu kỳ 52 tuần thay vì bị cắt ngang qua mốc chuyển giao năm dương lịch. Riêng 15 tuần đầu năm 2016 (Tuần 1–15/2016) được giữ lại làm phần đệm biên trái cho bước phân rã chuỗi thời gian và ước lượng cửa sổ đối xứng của nhóm thuật toán Farrington.
 
-Để khắc phục hoàn toàn hiện tượng rò rỉ dữ liệu tương lai (*temporal data leakage*) và hiệu ứng biên phải khi phân rã cùng lúc cả chuỗi 10 năm, mô hình **Robust STL** (`s.window = "periodic", robust = TRUE`) được thiết lập theo quy trình **cuốn chiếu tách tập huấn luyện – kiểm định (*expanding out-of-sample*)**:
+## Phương pháp Robust STL và cơ sở lựa chọn để nhận diện năm bình thường
 
-1. **Giai đoạn khởi tạo tối thiểu (2 chu kỳ đầu: `2016-2017`, `2017-2018`):** Đáp ứng yêu cầu kỹ thuật tối thiểu 2 chu kỳ (104 tuần) của hàm `stl()` và làm 2 năm bình thường nền ban đầu.
-2. **Đánh giá ngoài mẫu cho từng chu kỳ $k$ từ năm thứ 3 (`2018-2019`) đến năm thứ 10 (`2025-2026`):**
-   * Phân rã Robust STL **chỉ trên tập dữ liệu thô quá khứ** từ năm 1 đến năm $k-1$ (không loại năm bất thường trước khi chạy STL nhờ cơ chế hạ trọng số ngoại lai `robust = TRUE`).
-   * Chiếu đường kỳ vọng sang 52 tuần của năm kiểm định $k$:
+**STL** (*Seasonal and Trend decomposition using Loess*; Cleveland và cs., 1990) là phương pháp phi tham số tách một chuỗi thời gian quan sát $Y_t$ thành ba thành phần cộng tính:
+
+$$Y_t = T_t + S_t + R_t$$
+
+trong đó $T_t$ là thành phần xu hướng dài hạn phản ánh sự dịch chuyển chậm của mặt bằng ca mắc qua nhiều năm, $S_t$ là thành phần mùa vụ lặp lại theo chu kỳ 52 tuần, và $R_t$ là phần dư biểu thị các biến động bất thường hoặc nhiễu ngẫu nhiên không giải thích được bởi xu hướng và mùa vụ. Quá trình ước lượng dựa trên hồi quy cục bộ làm mượt LOESS gồm hai vòng lặp lồng nhau: vòng lặp trong lần lượt tách $S_t$ và $T_t$, còn vòng lặp ngoài (**Robust STL**, kích hoạt bằng `robust = TRUE`) gán trọng số giảm dần theo hàm *bisquare* cho những thời điểm có độ lớn phần dư $|R_t|$ bất thường. Ở bước lặp kế tiếp, các tuần bùng phát dịch quy mô lớn nhận trọng số gần bằng $0$, nhờ vậy không làm kéo lệch đường xu hướng $T_t$ và đường mùa vụ $S_t$. Trong nghiên cứu này, thành phần mùa vụ được cố định lặp lại qua các năm (`s.window = "periodic"`) nhằm bảo toàn hình thái mùa dịch ổn định.
+
+Trong giám sát Sốt xuất huyết, việc xác định các năm bình thường trong quá khứ để làm dữ liệu nền cho thuật toán cảnh báo gặp hai khó khăn chính nếu chỉ dùng thống kê mô tả thông thường (như trung bình hoặc trung vị cộng độ lệch chuẩn theo tuần):
+
+* **Tính vòng tròn khi lọc ngoại lai:** Nếu tính trung bình và độ lệch chuẩn trên toàn bộ lịch sử chưa phân loại, các đợt dịch lớn (như `2018-2019`, `2019-2020`, `2022-2023`) sẽ đẩy đường nền và phương sai lên cao, dẫn đến bỏ sót các năm bất thường cường độ trung bình. Ngược lại, muốn loại năm dịch trước khi dựng đường nền lại cần có một tiêu chuẩn khách quan để định nghĩa năm dịch.
+* **Sự chồng chéo giữa tính mùa vụ và dịch chuyển mức nền dài hạn:** Số ca Sốt xuất huyết vừa biến thiên mạnh giữa mùa mưa và mùa khô, vừa chịu ảnh hưởng bởi các thay đổi nhiều năm (luân chuyển týp huyết thanh vi rút Dengue, mật độ dân cư, hoặc giai đoạn giãn cách xã hội COVID-19). Các phương pháp tĩnh không phân tách được đâu là dao động mùa vụ thông thường và đâu là biến động bất thường của từng chu kỳ.
+
+**Robust STL** giải quyết đồng thời hai vấn đề trên nhờ khả năng vận hành trực tiếp trên chuỗi số liệu thô liên tục mà không cần lọc trước năm dịch. Cơ chế hạ trọng số ngoại lai tự động neo đường kỳ vọng ($T_t + S_t$) vào mức lưu hành nền, đẩy toàn bộ biên độ tăng đột biến của các đợt dịch hoặc mức sụt giảm sâu của năm bất thường thấp vào phần dư $R_t$, từ đó cung cấp một thước đo nhất quán để phân loại từng chu kỳ lịch sử.
+
+## Quy trình Robust STL cuốn chiếu ngoài mẫu và phân loại từng chu kỳ dịch
+
+Nếu áp dụng `stl()` một lần duy nhất trên toàn bộ chuỗi 10 năm, đường kỳ vọng của một chu kỳ quá khứ sẽ chịu ảnh hưởng từ dữ liệu của các năm về sau (rò rỉ dữ liệu tương lai), đồng thời chu kỳ nằm ở biên phải (`2025-2026`) dễ bị kéo lệch thành phần xu hướng theo chính số ca của đợt dịch đang diễn ra. Để khắc phục, Robust STL được triển khai theo quy trình **cuốn chiếu ngoài mẫu (*expanding out-of-sample*)**:
+
+1. **Tập khởi tạo tối thiểu:** Hai chu kỳ đầu (`2016-2017`, `2017-2018`) ghép cùng 15 tuần đầu năm 2016 tạo thành chuỗi khởi điểm 119 tuần (đáp ứng yêu cầu kỹ thuật $n > 2 \times 52$ tuần của hàm `stl()`) và được ghi nhận làm 2 năm bình thường ban đầu.
+2. **Ước lượng kỳ vọng ngoài mẫu cho từng chu kỳ $k$ (`2018-2019` đến `2025-2026`):**
+   * Phân rã Robust STL chỉ trên chuỗi dữ liệu thô tính đến hết tuần 15 của chu kỳ $k-1$ (tuyệt đối không sử dụng dữ liệu của chu kỳ $k$).
+   * Đường kỳ vọng cho 52 tuần của chu kỳ $k$ được tính bằng tổng trung vị thành phần xu hướng quá khứ (nhằm hạn chế dao động mạnh ở điểm biên cuối của LOESS) và thành phần mùa vụ 52 tuần:
      $$\widehat{\text{Expected}}_{k,w} = \max\Big(0,\; \text{median}(\hat{T}_{1:(k-1)}) + \hat{S}_w\Big), \quad w = 1 \dots 52$$
-   * Tính ba chỉ số sai số (`RMSE`, `Log-RMSE`, `sMAPE`) và kiểm định Wilcoxon ghép cặp giữa $Y_k$ và $\widehat{\text{Expected}}_k$. Để bảo đảm cùng hệ quy chiếu ngoài mẫu (*apple-to-apple*), sai số nền (`Base_RMSE`, `Base_Log`, `Base_sMAPE`) được tính bằng trung vị sai số khi áp **chính đường $\widehat{\text{Expected}}_k$ đó** lên từng năm quá khứ $1 \dots (k-1)$.
-3. **Quy tắc phân loại chu kỳ (Phương án 1):**
-   * **Bất thường (Cao):** $\text{RMSE}_k > 1.5 \times \text{Base\_RMSE}$, $p < 0.05$ và tổng ca thực tế lớn hơn tổng kỳ vọng ($\sum Y_k > \sum \widehat{\text{Expected}}_k$).
+3. **Tiêu chuẩn phân loại chu kỳ dịch:** Đối chiếu chuỗi quan sát $Y_k$ với $\widehat{\text{Expected}}_k$ qua ba chỉ số sai số (`RMSE`, `Log-RMSE`, `sMAPE`) và kiểm định Wilcoxon ghép cặp theo 52 tuần. Để bảo đảm so sánh cùng hệ quy chiếu ngoài mẫu, sai số nền (`Base_RMSE`, `Base_Log`, `Base_sMAPE`) là trung vị sai số khi áp chính đường $\widehat{\text{Expected}}_k$ lên từng chu kỳ quá khứ từ $1$ đến $k-1$. Một chu kỳ $k$ được gán nhãn theo quy tắc:
+   * **Bất thường (Cao):** $\text{RMSE}_k > 1.5 \times \text{Base\_RMSE}$, $p < 0.05$ và $\sum Y_k > \sum \widehat{\text{Expected}}_k$.
    * **Bất thường (Thấp):** Có tối thiểu 2/3 chỉ số sai số (`RMSE`, `Log-RMSE`, `sMAPE`) vượt quá $1.5 \times \text{Base}$, $p < 0.05$ và $\sum Y_k < \sum \widehat{\text{Expected}}_k$.
-   * **Bình thường:** Các trường hợp còn lại. Sau khi kết thúc tuần 15 của chu kỳ $k$, chỉ các năm đạt nhãn **Bình thường** mới được nạp bổ sung vào rổ năm bình thường làm dữ liệu nền cho chu kỳ $k+1$.
+   * **Bình thường:** Các trường hợp còn lại. Chỉ những chu kỳ đạt nhãn **Bình thường** sau khi kết thúc Tuần 15 mới được bổ sung vào tập năm bình thường quá khứ phục vụ chu kỳ $k+1$.
 
 ```{r}
 #| label: tbl-stl-expanding
-#| tbl-cap: "Kết quả phân loại 10 chu kỳ dịch tễ Sốt xuất huyết bằng mô hình Robust STL cuốn chiếu ngoài mẫu (Phương án 1)."
+#| tbl-cap: "Kết quả phân loại 10 chu kỳ dịch tễ Sốt xuất huyết bằng mô hình Robust STL cuốn chiếu ngoài mẫu."
 
 stl_annual_eval %>%
   dplyr::select(
@@ -1294,35 +888,25 @@ stl_annual_eval %>%
   tab_options(table.font.size = px(12.5))
 ```
 
-Kết quả @tbl-stl-expanding cho thấy quy trình STL cuốn chiếu loại bỏ hoàn toàn sai lệch biên phải: chu kỳ `2025-2026` (74,669 ca thực tế so với 35,593 ca kỳ vọng ngoài mẫu) được nhận diện chính xác là **Bất thường (Cao)** thay vì bị kéo lệch kỳ vọng như khi phân rã đồng thời cả 10 năm. Bốn đợt dịch (`2018-2019`, `2019-2020`, `2022-2023`, `2025-2026`) được tách bạch rõ ràng với năm giảm sâu do giãn cách COVID-19 (`2021-2022`) và các chu kỳ bình thường (`2020-2021`, `2023-2024`, `2024-2025`).
+Theo @tbl-stl-expanding, mô hình Robust STL cuốn chiếu phân loại được bốn chu kỳ dịch bất thường cao (`2018-2019`, `2019-2020`, `2022-2023`, `2025-2026`), một chu kỳ bất thường thấp tương ứng giai đoạn giãn cách COVID-19 (`2021-2022`) và ba chu kỳ bình thường (`2020-2021`, `2023-2024`, `2024-2025`). Riêng chu kỳ cuối `2025-2026` (`r format(round(stl_annual_eval$Total_Cases[stl_annual_eval$Epi_Year == "2025-2026"]), big.mark = ",")` ca thực tế so với `r format(round(stl_annual_eval$Total_Expected[stl_annual_eval$Epi_Year == "2025-2026"]), big.mark = ",")` ca kỳ vọng ngoài mẫu) được nhận diện đúng là **Bất thường (Cao)** do không còn chịu sai lệch biên phải của LOESS.
 
-## Thiết kế đánh giá tiến cứu và hai chuẩn tham chiếu theo tuần
+## Thiết kế đánh giá tiến cứu và ngưỡng chuẩn tham chiếu theo tuần (`Upper`)
 
-Do các thuật toán cảnh báo dựa trên lịch sử cần tối thiểu 3 năm bình thường quá khứ để ước lượng ổn định phương sai và xu hướng, giai đoạn kiểm định tiến cứu chính thức bắt đầu từ chu kỳ **`2021-2022` đến `2025-2026` (5 chu kỳ = 260 tuần)**. Tập kiểm định này hội tụ đủ cả ba tình huống thực tế: 1 năm bất thường thấp (`2021-2022`), 2 năm bình thường (`2023-2024`, `2024-2025`) để kiểm định trực tiếp tỷ lệ cảnh báo giả, và 2 năm dịch lớn có hình thái khác biệt (`2022-2023` bùng phát sớm cực đại; `2025-2026` duy trì vùng cao nguyên kéo dài). Tập năm nền bình thường mở rộng dần theo đúng trình tự thời gian:
+Do các thuật toán dựa trên dữ liệu lịch sử cần tối thiểu 3 năm bình thường quá khứ để ước lượng ổn định phương sai và xu hướng, giai đoạn đánh giá hiệu suất tiến cứu được thực hiện từ chu kỳ **`2021-2022` đến `2025-2026` (5 chu kỳ, 52 tuần/chu kỳ)**, bao gồm đủ ba trạng thái: bất thường thấp (`2021-2022`), bình thường (`2023-2024`, `2024-2025`) và bất thường cao (`2022-2023`, `2025-2026`). Tập năm nền bình thường mở rộng dần theo đúng trình tự thời gian:
 
-* Chu kỳ `2021-2022`, `2022-2023`, `2023-2024`: sử dụng **3 năm bình thường trước đó** (`2016-2017`, `2017-2018`, `2020-2021`).
-* Chu kỳ `2024-2025`: sử dụng **4 năm bình thường trước đó** (bổ sung `2023-2024`).
-* Chu kỳ `2025-2026`: sử dụng **5 năm bình thường trước đó** (bổ sung `2024-2025`).
+* `2021-2022`, `2022-2023`, `2023-2024`: dùng **3 năm bình thường trước đó** (`2016-2017`, `2017-2018`, `2020-2021`).
+* `2024-2025`: dùng **4 năm bình thường trước đó** (bổ sung `2023-2024`).
+* `2025-2026`: dùng **5 năm bình thường trước đó** (bổ sung `2024-2025`).
 
-Tại mỗi chu kỳ kiểm định $k$, ngưỡng chuẩn tham chiếu theo tuần được dựng đồng thời theo hai chế độ hoàn toàn không sử dụng dữ liệu của chính năm $k$:
+Để định nghĩa trạng thái tuần dịch chuẩn (`Gold = 1`) trên cùng hệ quy chiếu giới hạn trên 95% với các thuật toán cảnh báo, ngưỡng chuẩn tham chiếu theo tuần (`Upper`) tại chu kỳ $k$ được tính như sau:
 
-1. **Kỳ vọng trên (`Upper`):** $\text{Gold\_Threshold}_{k,w} = \widehat{\text{Expected}}_{k,w} + 1.96 \times \text{SD}_{\text{robust}}(R_{\text{normal}, <k})$, trong đó $\text{SD}_{\text{robust}} = 1.4826 \times \text{MAD}(R_{\text{normal}, <k})$ chỉ tính trên phần dư STL của các năm bình thường đứng trước năm $k$.
-2. **Kỳ vọng thô (`Raw`):** $\text{Gold\_Threshold}_{k,w} = \widehat{\text{Expected}}_{k,w}$.
+$$\text{Gold\_Threshold}_{k,w} = \widehat{\text{Expected}}_{k,w} + 1.96 \times \text{SD}_{\text{robust}}(R_{\text{normal}, <k})$$
 
-Tuần có số ca quan sát $Y_{k,w} > \text{Gold\_Threshold}_{k,w}$ được gán nhãn là tuần dịch chuẩn (`Gold = 1`). Hiệu suất của toàn bộ 22 cấu hình thuật toán (chia theo 3 nhóm cơ chế: `Historical only`, `Historical + Current`, `Current only`; không xét `MEM`) được đánh giá theo hai cách với cùng quy ước cảnh báo bền vững **$\ge 3$ tuần liên tiếp**:
-
-* **Cách 1 (Gộp 260 tuần):** Gộp toàn bộ 5 năm kiểm định tiến cứu để ước lượng ổn định $Se$, $Sp$ (kèm 95% CI Wilson), $PPV$, $NPV$, $F1\text{-score}$, chỉ số Youden ($J$), số đợt dịch phát hiện được (`x/2`) và số năm không dịch phát sinh báo động giả bền vững (`y/3`).
-* **Cách 2 (Chi tiết từng năm, 52 tuần/năm):** Tách riêng kết quả từng chu kỳ nhằm lượng hóa tính kịp thời trên 2 năm dịch và kiểm định chi tiết tỷ lệ cảnh báo giả (`FAR`) trên 3 năm không dịch.
-
-### Đặc điểm năm chu kỳ kiểm định theo từng chuẩn tham chiếu
-
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
+trong đó $R_{\text{normal}, <k}$ là tập hợp phần dư STL của riêng các năm bình thường đứng trước chu kỳ $k$, và $\text{SD}_{\text{robust}}(R_{\text{normal}, <k}) = 1.4826 \times \text{MAD}(R_{\text{normal}, <k})$ là độ lệch chuẩn bền vững quy đổi từ độ lệch tuyệt đối trung vị (MAD). Tuần có $Y_{k,w} > \text{Gold\_Threshold}_{k,w}$ được gán nhãn tuần dịch chuẩn.
 
 ```{r}
 #| label: tbl-gold-summary-upper
-#| tbl-cap: "Đặc trưng năm chu kỳ kiểm định tiến cứu theo chuẩn Ngưỡng trên Robust STL cuốn chiếu."
+#| tbl-cap: "Đặc trưng năm chu kỳ đánh giá tiến cứu theo ngưỡng chuẩn Robust STL (Upper)."
 
 gold_summary_upper %>%
   gt() %>%
@@ -1342,7 +926,7 @@ gold_summary_upper %>%
 
 ```{r}
 #| label: fig-gold-upper
-#| fig-cap: "Số ca mắc thực tế, đường kỳ vọng ngoài mẫu và chuẩn Ngưỡng trên Robust STL tại năm chu kỳ kiểm định."
+#| fig-cap: "Số ca mắc thực tế, đường kỳ vọng ngoài mẫu và ngưỡng chuẩn Robust STL (Upper) tại năm chu kỳ đánh giá."
 #| fig-width: 13.5
 #| fig-height: 6.5
 
@@ -1353,1542 +937,439 @@ stl_weekly_oos %>%
   ggplot(aes(x = Epi_Week)) +
   geom_col(aes(y = Cases, fill = "Số ca thực tế"), width = 0.85, alpha = 0.45) +
   geom_line(aes(y = Expected, color = "Đường kỳ vọng ngoài mẫu STL", linetype = "Đường kỳ vọng ngoài mẫu STL"), linewidth = 0.85) +
-  geom_line(aes(y = Gold_Thr_Upper, color = "Kỳ vọng trên Robust STL", linetype = "Kỳ vọng trên Robust STL"), linewidth = 1.0) +
+  geom_line(aes(y = Gold_Thr_Upper, color = "Ngưỡng chuẩn Robust STL (Upper)", linetype = "Ngưỡng chuẩn Robust STL (Upper)"), linewidth = 1.0) +
   facet_wrap(~ Year_Label, ncol = 3, scales = "free_y") +
   scale_fill_manual(name = NULL, values = c("Số ca thực tế" = "#64748B")) +
-  scale_color_manual(name = NULL, values = c("Đường kỳ vọng ngoài mẫu STL" = "#0F766E", "Kỳ vọng trên Robust STL" = "#1D4ED8")) +
-  scale_linetype_manual(name = NULL, values = c("Đường kỳ vọng ngoài mẫu STL" = "dotted", "Kỳ vọng trên Robust STL" = "dashed")) +
+  scale_color_manual(name = NULL, values = c("Đường kỳ vọng ngoài mẫu STL" = "#0F766E", "Ngưỡng chuẩn Robust STL (Upper)" = "#1D4ED8")) +
+  scale_linetype_manual(name = NULL, values = c("Đường kỳ vọng ngoài mẫu STL" = "dotted", "Ngưỡng chuẩn Robust STL (Upper)" = "dashed")) +
   scale_x_continuous(breaks = seq(0, 52, by = 10)) +
   labs(x = "Tuần dịch tễ (1 = Tuần 16)", y = "Số ca mắc") +
   theme_eval_report()
 ```
 
-Theo chuẩn `Upper` (@tbl-gold-summary-upper, @fig-gold-upper), mẫu gộp 260 tuần gồm `r sum(gold_summary_upper$Gold_Weeks)` tuần dịch chuẩn tập trung hoàn toàn ở hai năm dịch (`2022-2023` và `2025-2026`) và `r sum(gold_summary_upper$Non_Gold_Weeks)` tuần nền chuẩn (cả ba năm không dịch đều có 0 tuần vượt ngưỡng trên).
+Tại @tbl-gold-summary-upper và @fig-gold-upper, các tuần dịch chuẩn chỉ xuất hiện ở hai chu kỳ bất thường cao (`2022-2023` có `r gold_summary_upper$Gold_Weeks[gold_summary_upper$Epi_Year == "2022-2023"]` tuần; `2025-2026` có `r gold_summary_upper$Gold_Weeks[gold_summary_upper$Epi_Year == "2025-2026"]` tuần), còn cả ba chu kỳ không có dịch (`2021-2022`, `2023-2024`, `2024-2025`) đều có 0 tuần vượt ngưỡng chuẩn, thuận lợi để kiểm định trực tiếp tỷ lệ dương tính giả của từng thuật toán.
 
-#### Chuẩn Kỳ vọng thô (Raw)
+## Định nghĩa các chỉ số đánh giá hiệu suất theo từng năm
 
-```{r}
-#| label: tbl-gold-summary-raw
-#| tbl-cap: "Đặc trưng năm chu kỳ kiểm định tiến cứu theo chuẩn Kỳ vọng thô Robust STL cuốn chiếu."
-
-gold_summary_raw %>%
-  gt() %>%
-  cols_label(
-    Epi_Year = "Chu kỳ", Year_Status = "Phân loại", N_Baseline = "Số năm nền",
-    Total_Cases = "Tổng thực tế", Total_Expected = "Tổng kỳ vọng",
-    SD_Robust = "SD robust", Peak_Cases = "Số ca đỉnh", Peak_Week = "Tuần đỉnh",
-    Gold_Weeks = "Tuần dịch chuẩn", Non_Gold_Weeks = "Tuần nền chuẩn",
-    Gold_Start = "Bắt đầu", Gold_End = "Kết thúc"
-  ) %>%
-  fmt_number(columns = c(N_Baseline, Total_Cases, Total_Expected, Peak_Cases, Peak_Week, Gold_Weeks, Non_Gold_Weeks, Gold_Start, Gold_End), decimals = 0) %>%
-  fmt_number(columns = SD_Robust, decimals = 1) %>%
-  sub_missing(everything(), missing_text = "-") %>%
-  cols_align(align = "center", columns = -Epi_Year) %>%
-  tab_options(table.font.size = px(12.5))
-```
-
-```{r}
-#| label: fig-gold-raw
-#| fig-cap: "Số ca mắc thực tế và chuẩn Kỳ vọng thô Robust STL cuốn chiếu tại năm chu kỳ kiểm định."
-#| fig-width: 13.5
-#| fig-height: 6.5
-
-stl_weekly_oos %>%
-  dplyr::filter(Epi_Year %in% test_years) %>%
-  left_join(year_label_map %>% dplyr::select(Epi_Year, Year_Label), by = "Epi_Year") %>%
-  mutate(Year_Label = factor(Year_Label, levels = year_label_levels)) %>%
-  ggplot(aes(x = Epi_Week)) +
-  geom_col(aes(y = Cases, fill = "Số ca thực tế"), width = 0.85, alpha = 0.45) +
-  geom_line(aes(y = Gold_Thr_Raw, color = "Kỳ vọng thô Robust STL", linetype = "Kỳ vọng thô Robust STL"), linewidth = 1.0) +
-  facet_wrap(~ Year_Label, ncol = 3, scales = "free_y") +
-  scale_fill_manual(name = NULL, values = c("Số ca thực tế" = "#64748B")) +
-  scale_color_manual(name = NULL, values = c("Kỳ vọng thô Robust STL" = "#1D4ED8")) +
-  scale_linetype_manual(name = NULL, values = c("Kỳ vọng thô Robust STL" = "dashed")) +
-  scale_x_continuous(breaks = seq(0, 52, by = 10)) +
-  labs(x = "Tuần dịch tễ (1 = Tuần 16)", y = "Số ca mắc") +
-  theme_eval_report()
-```
-
-Theo chuẩn `Raw` (@tbl-gold-summary-raw, @fig-gold-raw), tổng số tuần vượt đường kỳ vọng thô là `r sum(gold_summary_raw$Gold_Weeks)`/260 tuần, chủ yếu ở `2022-2023` và `2025-2026`, kèm một số ít tuần dao động trên mức trung bình ở cuối `2021-2022` và `2024-2025`.
-
-::::
-
-## Định nghĩa các chỉ số đánh giá hiệu suất
-
-Tại mỗi tuần dịch tễ $w$ của năm kiểm định $k$, đối chiếu cờ cảnh báo của thuật toán (`alarm = 1`) với nhãn tuần dịch chuẩn (`Gold = 1` khi $Y_{k,w} > \text{Gold\_Threshold}_{k,w}$) tạo ra bốn nhóm: Dương tính thật ($TP$), Dương tính giả ($FP$), Âm tính thật ($TN$) và Âm tính giả ($FN$).
-
-### Nhóm chỉ số phân loại theo tuần
+Đối chiếu tín hiệu cảnh báo hàng tuần của từng thuật toán (`alarm = 1`) với nhãn chuẩn `Upper` (`Gold = 1`) trong mỗi chu kỳ 52 tuần tạo ra bốn nhóm kết quả: Dương tính thật ($TP$), Dương tính giả ($FP$), Âm tính thật ($TN$) và Âm tính giả ($FN$).
 
 | Chỉ số | Công thức | Ý nghĩa trong giám sát dịch tễ |
 |:---|:---|:---|
-| **Se** (Độ nhạy) | $\dfrac{TP}{TP + FN}$ | Tỷ lệ tuần dịch thực sự được thuật toán phát hiện; không tính trên các năm không có tuần dịch chuẩn. |
-| **Sp** (Độ đặc hiệu) | $\dfrac{TN}{TN + FP}$ | Tỷ lệ tuần không có dịch được thuật toán giữ im lặng đúng; trên mẫu tiến cứu 260 tuần phản ánh khả năng chống báo động giả thực tế trên cả năm bình thường và năm thấp. |
-| **FAR** (Tỷ lệ báo động giả) | $\dfrac{FP}{TN + FP} = 1 - Sp$ | Tỷ lệ tuần nền bị phát cảnh báo nhầm trong từng chu kỳ; đặc biệt quan trọng khi kiểm định các năm bình thường và năm bất thường thấp. |
-| **PPV** (Giá trị tiên đoán dương) | $\dfrac{TP}{TP + FP}$ | Xác suất một tuần phát cảnh báo thực sự là tuần dịch. |
+| **Se** (Độ nhạy) | $\dfrac{TP}{TP + FN}$ | Tỷ lệ tuần dịch chuẩn được thuật toán phát hiện; chỉ tính trên các năm có tuần dịch chuẩn. |
+| **Sp** (Độ đặc hiệu) | $\dfrac{TN}{TN + FP}$ | Tỷ lệ tuần không có dịch được thuật toán giữ im lặng đúng. |
+| **FPR** (Tỷ lệ dương tính giả) | $\dfrac{FP}{TN + FP} = 1 - Sp$ | Tỷ lệ tuần nền bị phát cảnh báo nhầm trong chu kỳ; chỉ số trọng tâm khi kiểm định các năm bình thường và năm bất thường thấp. |
+| **PPV** (Giá trị tiên đoán dương) | $\dfrac{TP}{TP + FP}$ | Xác suất một tuần phát cảnh báo thực sự là tuần dịch chuẩn. |
 | **NPV** (Giá trị tiên đoán âm) | $\dfrac{TN}{TN + FN}$ | Xác suất một tuần không có cảnh báo thực sự thuộc giai đoạn nền. |
-| **F1-score** | $\dfrac{2 \times TP}{2 \times TP + FP + FN}$ | Trung bình điều hòa giữa $Se$ và $PPV$, đánh giá độ cân bằng khi tỷ lệ tuần dịch và tuần nền không đối xứng. |
-| **Youden's J** | $Se + Sp - 1$ | Năng lực phân biệt tổng thể giữa tuần dịch và tuần nền trên thang $[-1, 1]$. |
-| **95% CI** (Cách 1) | Khoảng tin cậy Wilson 95% | Khoảng bất định cho $Se$ và $Sp$ trên mẫu gộp 260 tuần, ổn định khi tỷ lệ gần $0$ hoặc $1$. |
+| **F1-score** | $\dfrac{2 \times TP}{2 \times TP + FP + FN}$ | Trung bình điều hòa giữa $Se$ và $PPV$, phản ánh mức cân bằng giữa độ nhạy và độ chính xác của cảnh báo. |
+| **Youden's J** | $Se + Sp - 1$ | Năng lực phân tách tổng thể giữa tuần dịch và tuần nền trên thang $[-1, 1]$. |
 
-### Nhóm chỉ số tính kịp thời và kiểm soát cảnh báo giả
+Bên cạnh nhóm chỉ số phân loại, tính kịp thời và độ ổn định cảnh báo được đánh giá qua các đại lượng sau:
 
-* **Tuần báo (/260 hoặc /52):** Tổng số tuần có tín hiệu vượt ngưỡng của thuật toán trong 5 năm kiểm định (Cách 1) hoặc trong từng chu kỳ 52 tuần (Cách 2).
-* **Tuần đầu ($\ge 3w$):** Tuần dịch tễ đầu tiên mở đầu chuỗi tối thiểu **3 tuần liên tiếp** có cảnh báo, nhằm loại trừ nhiễu đơn lẻ 1–2 tuần. Trên các năm dịch, đây là mốc phát hiện dịch chính thức; trên các năm không dịch, sự xuất hiện của mốc này biểu thị một **báo động giả bền vững**.
+* **Tuần báo:** Tổng số tuần thuật toán phát tín hiệu vượt ngưỡng trong chu kỳ 52 tuần.
+* **Tuần đầu ($\ge 3w$):** Tuần dịch tễ đầu tiên mở đầu chuỗi tối thiểu **3 tuần liên tiếp** có cảnh báo, nhằm loại trừ các tín hiệu nhiễu đơn lẻ 1–2 tuần. Trên năm dịch, đây là mốc phát hiện dịch chính thức; trên năm không dịch, sự xuất hiện của mốc này phản ánh một chuỗi cảnh báo dương tính giả bền vững.
 * **Tuần cuối:** Tuần dịch tễ cuối cùng còn ghi nhận cảnh báo trong chu kỳ 52 tuần.
-* **Độ trễ (Detection Delay):** Hiệu giữa `Tuần đầu (>=3w)` và tuần bắt đầu dịch chuẩn Robust STL, chỉ tính trên 2 năm dịch bất thường cao (`2022-2023`, `2025-2026`). Giá trị âm là phát hiện sớm hơn chuẩn, giá trị dương là phát hiện muộn hơn.
-* **Trước đỉnh (Lead Time to Peak):** Hiệu giữa tuần đạt đỉnh số ca thực tế và `Tuần đầu (>=3w)` trên 2 năm dịch bất thường cao; giá trị dương càng lớn cho thấy khoảng thời gian chuẩn bị đáp ứng càng sớm.
-* **Phát hiện dịch (Cách 1):** Số năm dịch bất thường cao có cảnh báo bền vững ($\ge 3$ tuần liên tiếp) trên tổng số 2 năm dịch (`x/2`).
-* **Năm báo giả ($\ge 3w$) (Cách 1):** Số năm không dịch (`2021-2022`, `2023-2024`, `2024-2025`) bị phát sinh cảnh báo giả bền vững ($\ge 3$ tuần liên tiếp) trên tổng số 3 năm (`y/3`).
-* **Ngưỡng = 0 (riêng nhóm CUSUM):** Số tuần giới hạn trên tụt về $0$ do tổng tích lũy $S_t$ chưa kịp xả về nền trong cấu hình không tự đặt lại (`reset = FALSE`).
+* **Độ trễ (Detection Delay):** Hiệu giữa `Tuần đầu (>=3w)` và tuần bắt đầu dịch chuẩn Robust STL (chỉ tính trên 2 năm dịch bất thường cao). Giá trị âm thể hiện phát hiện sớm hơn chuẩn, giá trị dương là phát hiện muộn hơn.
+* **Trước đỉnh (Lead Time to Peak):** Hiệu giữa tuần đạt đỉnh số ca thực tế và `Tuần đầu (>=3w)` trên 2 năm dịch bất thường cao; giá trị dương càng lớn cho thấy thời gian chuẩn bị đáp ứng trước đỉnh càng dài.
+* **Ngưỡng = 0 (riêng nhóm CUSUM):** Số tuần giới hạn trên tụt về $0$ do tổng tích lũy chưa kịp giảm về nền trong cấu hình không đặt lại (`reset = FALSE`).
 
 # Đánh giá hiệu suất tiến cứu từng thuật toán
 
 ## Nhóm thuật toán thuần dữ liệu lịch sử (`Historical only`)
 
-Các thuật toán thuộc nhóm này dựng ngưỡng hoàn toàn từ các năm bình thường quá khứ đứng trước năm kiểm định (`actY = FALSE`), gồm `CDC`, `Serfling`, `Farrington`, `Farrington Flexible`, `Bayes3` và `RKI3`.
+Các thuật toán nhóm này xây dựng ngưỡng hoàn toàn từ tập năm bình thường đứng trước chu kỳ đánh giá (`actY = FALSE`), gồm `Mean+2SD`, `Serfling`, `Farrington`, `Farrington Flexible`, `Bayes3` và `RKI3`.
 
-### CDC
+:::: {.panel-tabset}
 
-`CDC` tính ngưỡng $\bar{y}_w + 2s_w$ độc lập cho từng tuần dịch tễ từ rổ năm bình thường quá khứ mở rộng dần ($3 \rightarrow 4 \rightarrow 5$ năm).
+### Mean+2SD
 
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
+`Mean+2SD` tính ngưỡng $\bar{y}_w + 2s_w$ độc lập cho từng tuần dịch tễ từ tập năm bình thường quá khứ mở rộng dần ($3 \rightarrow 4 \rightarrow 5$ năm).
 
 ```{r}
-#| label: tbl-cdc-upper-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán CDC so với Kỳ vọng trên Robust STL."
+#| label: tbl-mean2sd-y
+#| tbl-cap: "Hiệu suất từng năm của thuật toán Mean+2SD so với ngưỡng chuẩn Robust STL (Upper)."
 
-render_single_pooled("CDC", "upper")
+render_single_yearly("Mean+2SD")
 ```
 
-##### Cách 2: Chi tiết từng năm
-
 ```{r}
-#| label: tbl-cdc-upper-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán CDC so với Kỳ vọng trên Robust STL."
-
-render_single_yearly("CDC", "upper")
-```
-
-:::
-
-```{r}
-#| label: fig-cdc-upper
-#| fig-cap: "Thuật toán CDC so với kỳ vọng trên Robust STL."
+#| label: fig-mean2sd
+#| fig-cap: "Ngưỡng cảnh báo của Mean+2SD so với ngưỡng chuẩn Robust STL (Upper) qua năm chu kỳ."
 #| fig-width: 13.5
 #| fig-height: 6.4
 
-plot_single_algo("CDC", "upper")
+plot_single_algo("Mean+2SD")
 ```
 
-Ở đánh giá tiến cứu với chuẩn `Upper` (@tbl-cdc-upper-p, @tbl-cdc-upper-y, @fig-cdc-upper), `CDC` đạt $Se = `r p_fmt("CDC", "upper", "Se")`$, $Sp = `r p_fmt("CDC", "upper", "Sp")`$, $F1 = `r p_fmt("CDC", "upper", "F1")`$ và $J = `r p_fmt("CDC", "upper", "Youden_J")`$ (phát hiện `r p_fmt("CDC", "upper", "Detected_Epi")` đợt dịch, `r p_fmt("CDC", "upper", "FA_NonEpi_Yrs")` năm không dịch báo giả bền vững). Tuy nhiên, do ở giai đoạn `2022-2023` chỉ có 3 năm bình thường trước đó nên độ lệch chuẩn mẫu $s_w$ kém ổn định ở một số tuần, làm $Se$ và $F1$ của `CDC` thấp hơn so với `Serfling` và `RKI3`.
-
-#### Chuẩn Kỳ vọng thô (Raw)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
-```{r}
-#| label: tbl-cdc-raw-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán CDC so với Kỳ vọng thô Robust STL."
-
-render_single_pooled("CDC", "raw")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: tbl-cdc-raw-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán CDC so với Kỳ vọng thô Robust STL."
-
-render_single_yearly("CDC", "raw")
-```
-
-:::
-
-```{r}
-#| label: fig-cdc-raw
-#| fig-cap: "Thuật toán CDC so với kỳ vọng thô Robust STL."
-#| fig-width: 13.5
-#| fig-height: 6.4
-
-plot_single_algo("CDC", "raw")
-```
-
-Ở chuẩn `Raw` (@tbl-cdc-raw-p, @tbl-cdc-raw-y, @fig-cdc-raw), `CDC` đạt $Sp = `r p_fmt("CDC", "raw", "Sp")`$, $PPV = `r p_fmt("CDC", "raw", "PPV")`$, $Se = `r p_fmt("CDC", "raw", "Se")`$ và $F1 = `r p_fmt("CDC", "raw", "F1")`$.
-
-::::
+Trên hai năm dịch (@tbl-mean2sd-y, @fig-mean2sd), `Mean+2SD` đạt $Se = `r y_fmt("Mean+2SD", "2022-2023", "Se")`$, $F1 = `r y_fmt("Mean+2SD", "2022-2023", "F1")`$ ở `2022-2023` (khi mới có 3 năm nền) và $Se = `r y_fmt("Mean+2SD", "2025-2026", "Se")`$, $F1 = `r y_fmt("Mean+2SD", "2025-2026", "F1")`$ ở `2025-2026` (khi đủ 5 năm nền). Trên ba năm không dịch, thuật toán không phát sinh cảnh báo dương tính giả bền vững (`FPR` dao động `0.000` đến `r y_fmt("Mean+2SD", "2021-2022", "FPR")`).
 
 ### Serfling
 
-`Serfling` khớp hồi quy tuyến tính kèm thành phần điều hòa chu kỳ 52 tuần trên các năm bình thường quá khứ và lấy cận trên khoảng dự báo 95%.
-
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
+`Serfling` khớp mô hình hồi quy tuyến tính kèm thành phần điều hòa chu kỳ 52 tuần trên các năm bình thường quá khứ và lấy cận trên khoảng dự báo 95%.
 
 ```{r}
-#| label: tbl-serfling-upper-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán Serfling so với Kỳ vọng trên Robust STL."
+#| label: tbl-serfling-y
+#| tbl-cap: "Hiệu suất từng năm của thuật toán Serfling so với ngưỡng chuẩn Robust STL (Upper)."
 
-render_single_pooled("Serfling", "upper")
+render_single_yearly("Serfling")
 ```
 
-##### Cách 2: Chi tiết từng năm
-
 ```{r}
-#| label: tbl-serfling-upper-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán Serfling so với Kỳ vọng trên Robust STL."
-
-render_single_yearly("Serfling", "upper")
-```
-
-:::
-
-```{r}
-#| label: fig-serfling-upper
-#| fig-cap: "Thuật toán Serfling so với kỳ vọng trên Robust STL."
+#| label: fig-serfling
+#| fig-cap: "Ngưỡng cảnh báo của Serfling so với ngưỡng chuẩn Robust STL (Upper) qua năm chu kỳ."
 #| fig-width: 13.5
 #| fig-height: 6.4
 
-plot_single_algo("Serfling", "upper")
+plot_single_algo("Serfling")
 ```
 
-Theo chuẩn `Upper` (@tbl-serfling-upper-p, @tbl-serfling-upper-y, @fig-serfling-upper), nhờ tận dụng toàn bộ các tuần của 3–5 năm bình thường để ước lượng đường sóng mượt thay vì tính rời từng tuần như `CDC`, `Serfling` đạt $Se = `r p_fmt("Serfling", "upper", "Se")`$, $Sp = `r p_fmt("Serfling", "upper", "Sp")`$, $F1 = `r p_fmt("Serfling", "upper", "F1")`$ và $J = `r p_fmt("Serfling", "upper", "Youden_J")`$ với `r p_fmt("Serfling", "upper", "FP_NonEpi_Wks", 0)` tuần báo giả trên cả 3 năm không dịch.
-
-#### Chuẩn Kỳ vọng thô (Raw)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
-```{r}
-#| label: tbl-serfling-raw-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán Serfling so với Kỳ vọng thô Robust STL."
-
-render_single_pooled("Serfling", "raw")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: tbl-serfling-raw-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán Serfling so với Kỳ vọng thô Robust STL."
-
-render_single_yearly("Serfling", "raw")
-```
-
-:::
-
-```{r}
-#| label: fig-serfling-raw
-#| fig-cap: "Thuật toán Serfling so với kỳ vọng thô Robust STL."
-#| fig-width: 13.5
-#| fig-height: 6.4
-
-plot_single_algo("Serfling", "raw")
-```
-
-Ở chuẩn `Raw` (@tbl-serfling-raw-p, @tbl-serfling-raw-y, @fig-serfling-raw), `Serfling` duy trì $Sp = `r p_fmt("Serfling", "raw", "Sp")`$, $PPV = `r p_fmt("Serfling", "raw", "PPV")`$, $Se = `r p_fmt("Serfling", "raw", "Se")`$ và $F1 = `r p_fmt("Serfling", "raw", "F1")`$.
-
-::::
+`Serfling` đạt độ cân bằng cao trên cả hai năm dịch (`2022-2023`: $Se = `r y_fmt("Serfling", "2022-2023", "Se")`$, $F1 = `r y_fmt("Serfling", "2022-2023", "F1")`$ ; `2025-2026`: $Se = `r y_fmt("Serfling", "2025-2026", "Se")`$, $F1 = `r y_fmt("Serfling", "2025-2026", "F1")`$) và giữ `FPR = 0.000` trên cả ba năm không dịch (@tbl-serfling-y, @fig-serfling).
 
 ### Farrington
 
-`Farrington` (1996) sử dụng hồi quy Quasi-Poisson có hạ trọng số ngoại lai trên $b \in \{3, 4, 5\}$ năm bình thường quá khứ và cửa sổ đối xứng $w = 3$ tuần.
-
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
+`Farrington` (1996) dùng hồi quy Quasi-Poisson có hạ trọng số ngoại lai trên $b \in \{3, 4, 5\}$ năm bình thường quá khứ và cửa sổ đối xứng $w = 3$ tuần.
 
 ```{r}
-#| label: tbl-farrington-upper-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán Farrington so với Kỳ vọng trên Robust STL."
+#| label: tbl-farrington-y
+#| tbl-cap: "Hiệu suất từng năm của thuật toán Farrington so với ngưỡng chuẩn Robust STL (Upper)."
 
-render_single_pooled("Farrington", "upper")
+render_single_yearly("Farrington")
 ```
 
-##### Cách 2: Chi tiết từng năm
-
 ```{r}
-#| label: tbl-farrington-upper-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán Farrington so với Kỳ vọng trên Robust STL."
-
-render_single_yearly("Farrington", "upper")
-```
-
-:::
-
-```{r}
-#| label: fig-farrington-upper
-#| fig-cap: "Thuật toán Farrington so với kỳ vọng trên Robust STL."
+#| label: fig-farrington
+#| fig-cap: "Ngưỡng cảnh báo của Farrington so với ngưỡng chuẩn Robust STL (Upper) qua năm chu kỳ."
 #| fig-width: 13.5
 #| fig-height: 6.4
 
-plot_single_algo("Farrington", "upper")
+plot_single_algo("Farrington")
 ```
 
-Ở chuẩn `Upper` (@tbl-farrington-upper-p, @tbl-farrington-upper-y, @fig-farrington-upper), `Farrington` phát hiện `r p_fmt("Farrington", "upper", "Detected_Epi")` đợt dịch với $Se = `r p_fmt("Farrington", "upper", "Se")`$, $Sp = `r p_fmt("Farrington", "upper", "Sp")`$, $F1 = `r p_fmt("Farrington", "upper", "F1")`$ và $J = `r p_fmt("Farrington", "upper", "Youden_J")`$ (`r p_fmt("Farrington", "upper", "FA_NonEpi_Yrs")` năm không dịch báo giả bền vững).
-
-#### Chuẩn Kỳ vọng thô (Raw)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
-```{r}
-#| label: tbl-farrington-raw-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán Farrington so với Kỳ vọng thô Robust STL."
-
-render_single_pooled("Farrington", "raw")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: tbl-farrington-raw-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán Farrington so với Kỳ vọng thô Robust STL."
-
-render_single_yearly("Farrington", "raw")
-```
-
-:::
-
-```{r}
-#| label: fig-farrington-raw
-#| fig-cap: "Thuật toán Farrington so với kỳ vọng thô Robust STL."
-#| fig-width: 13.5
-#| fig-height: 6.4
-
-plot_single_algo("Farrington", "raw")
-```
-
-Ở chuẩn `Raw` (@tbl-farrington-raw-p, @tbl-farrington-raw-y, @fig-farrington-raw), `Farrington` ghi nhận $Se = `r p_fmt("Farrington", "raw", "Se")`$, $Sp = `r p_fmt("Farrington", "raw", "Sp")`$ và $F1 = `r p_fmt("Farrington", "raw", "F1")`$.
-
-::::
+Tại @tbl-farrington-y và @fig-farrington, `Farrington` ghi nhận $Se = `r y_fmt("Farrington", "2022-2023", "Se")`$, $F1 = `r y_fmt("Farrington", "2022-2023", "F1")`$ ở `2022-2023` và $Se = `r y_fmt("Farrington", "2025-2026", "Se")`$, $F1 = `r y_fmt("Farrington", "2025-2026", "F1")`$ ở `2025-2026`; trên ba năm không dịch, `FPR` lần lượt là `r y_fmt("Farrington", "2021-2022", "FPR")` (`2021-2022`), `r y_fmt("Farrington", "2023-2024", "FPR")` (`2023-2024`) và `r y_fmt("Farrington", "2024-2025", "FPR")` (`2024-2025`).
 
 ### Farrington Flexible
 
-`Farrington Flexible` (Noufaily 2013) nâng cấp mô hình Farrington trên $b \in \{3, 4, 5\}$ năm bình thường quá khứ và $w = 3$ tuần bằng cách ước lượng đồng thời thành phần mùa vụ đa phân đoạn và xu hướng.
-
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
+`Farrington Flexible` (Noufaily 2013) nâng cấp mô hình Farrington trên $b \in \{3, 4, 5\}$ năm bình thường quá khứ và $w = 3$ tuần bằng thành phần mùa vụ đa phân đoạn kết hợp kiểm soát xu hướng.
 
 ```{r}
-#| label: tbl-farrflex-upper-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán Farrington Flexible so với Kỳ vọng trên Robust STL."
+#| label: tbl-farrflex-y
+#| tbl-cap: "Hiệu suất từng năm của thuật toán Farrington Flexible so với ngưỡng chuẩn Robust STL (Upper)."
 
-render_single_pooled("Farrington Flexible", "upper")
+render_single_yearly("Farrington Flexible")
 ```
 
-##### Cách 2: Chi tiết từng năm
-
 ```{r}
-#| label: tbl-farrflex-upper-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán Farrington Flexible so với Kỳ vọng trên Robust STL."
-
-render_single_yearly("Farrington Flexible", "upper")
-```
-
-:::
-
-```{r}
-#| label: fig-farrflex-upper
-#| fig-cap: "Thuật toán Farrington Flexible so với kỳ vọng trên Robust STL."
+#| label: fig-farrflex
+#| fig-cap: "Ngưỡng cảnh báo của Farrington Flexible so với ngưỡng chuẩn Robust STL (Upper) qua năm chu kỳ."
 #| fig-width: 13.5
 #| fig-height: 6.4
 
-plot_single_algo("Farrington Flexible", "upper")
+plot_single_algo("Farrington Flexible")
 ```
 
-Ở chuẩn `Upper` (@tbl-farrflex-upper-p, @tbl-farrflex-upper-y, @fig-farrflex-upper), `Farrington Flexible` đạt $Se = `r p_fmt("Farrington Flexible", "upper", "Se")`$, $Sp = `r p_fmt("Farrington Flexible", "upper", "Sp")`$, $F1 = `r p_fmt("Farrington Flexible", "upper", "F1")`$ và $J = `r p_fmt("Farrington Flexible", "upper", "Youden_J")`$ (phát hiện `r p_fmt("Farrington Flexible", "upper", "Detected_Epi")` đợt dịch, `r p_fmt("Farrington Flexible", "upper", "FA_NonEpi_Yrs")` năm không dịch báo giả bền vững).
-
-#### Chuẩn Kỳ vọng thô (Raw)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
-```{r}
-#| label: tbl-farrflex-raw-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán Farrington Flexible so với Kỳ vọng thô Robust STL."
-
-render_single_pooled("Farrington Flexible", "raw")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: tbl-farrflex-raw-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán Farrington Flexible so với Kỳ vọng thô Robust STL."
-
-render_single_yearly("Farrington Flexible", "raw")
-```
-
-:::
-
-```{r}
-#| label: fig-farrflex-raw
-#| fig-cap: "Thuật toán Farrington Flexible so với kỳ vọng thô Robust STL."
-#| fig-width: 13.5
-#| fig-height: 6.4
-
-plot_single_algo("Farrington Flexible", "raw")
-```
-
-Ở chuẩn `Raw` (@tbl-farrflex-raw-p, @tbl-farrflex-raw-y, @fig-farrflex-raw), `Farrington Flexible` đạt $Se = `r p_fmt("Farrington Flexible", "raw", "Se")`$, $Sp = `r p_fmt("Farrington Flexible", "raw", "Sp")`$ và $F1 = `r p_fmt("Farrington Flexible", "raw", "F1")`$.
-
-::::
+`Farrington Flexible` đạt $Se = `r y_fmt("Farrington Flexible", "2022-2023", "Se")`$, $F1 = `r y_fmt("Farrington Flexible", "2022-2023", "F1")`$ tại `2022-2023` và $Se = `r y_fmt("Farrington Flexible", "2025-2026", "Se")`$, $F1 = `r y_fmt("Farrington Flexible", "2025-2026", "F1")`$ tại `2025-2026`; `FPR` trên ba năm không dịch lần lượt là `r y_fmt("Farrington Flexible", "2021-2022", "FPR")`, `r y_fmt("Farrington Flexible", "2023-2024", "FPR")` và `r y_fmt("Farrington Flexible", "2024-2025", "FPR")` (@tbl-farrflex-y, @fig-farrflex).
 
 ### Bayes3
 
-`Bayes3` sử dụng cấu hình mặc định `algo.bayes3` ($b = 2, w = 4, \text{actY} = \text{FALSE}, \alpha = 0.05$), trích xuất 18 tuần đối xứng từ 2 năm bình thường gần nhất trong quá khứ.
-
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
+`Bayes3` sử dụng cấu hình mặc định `algo.bayes3` ($b = 2, w = 4, \text{actY} = \text{FALSE}, \alpha = 0.05$), lấy 18 tuần đối xứng từ 2 năm bình thường gần nhất.
 
 ```{r}
-#| label: tbl-bayes3-upper-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán Bayes3 so với Kỳ vọng trên Robust STL."
+#| label: tbl-bayes3-y
+#| tbl-cap: "Hiệu suất từng năm của thuật toán Bayes3 so với ngưỡng chuẩn Robust STL (Upper)."
 
-render_single_pooled("Bayes3", "upper")
+render_single_yearly("Bayes3")
 ```
 
-##### Cách 2: Chi tiết từng năm
-
 ```{r}
-#| label: tbl-bayes3-upper-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán Bayes3 so với Kỳ vọng trên Robust STL."
-
-render_single_yearly("Bayes3", "upper")
-```
-
-:::
-
-```{r}
-#| label: fig-bayes3-upper
-#| fig-cap: "Thuật toán Bayes3 so với kỳ vọng trên Robust STL."
+#| label: fig-bayes3
+#| fig-cap: "Ngưỡng cảnh báo của Bayes3 so với ngưỡng chuẩn Robust STL (Upper) qua năm chu kỳ."
 #| fig-width: 13.5
 #| fig-height: 6.4
 
-plot_single_algo("Bayes3", "upper")
+plot_single_algo("Bayes3")
 ```
 
-Theo chuẩn `Upper` (@tbl-bayes3-upper-p, @tbl-bayes3-upper-y, @fig-bayes3-upper), `Bayes3` đạt độ nhạy gộp $Se = `r p_fmt("Bayes3", "upper", "Se")`$ nhưng độ đặc hiệu chỉ đạt $Sp = `r p_fmt("Bayes3", "upper", "Sp")`$ ($F1 = `r p_fmt("Bayes3", "upper", "F1")`$) và phát sinh báo động giả bền vững ở `r p_fmt("Bayes3", "upper", "FA_NonEpi_Yrs")` năm không dịch (đặc biệt tại `2024-2025` khi 2 năm bình thường gần nhất có nền thấp).
-
-#### Chuẩn Kỳ vọng thô (Raw)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
-```{r}
-#| label: tbl-bayes3-raw-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán Bayes3 so với Kỳ vọng thô Robust STL."
-
-render_single_pooled("Bayes3", "raw")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: tbl-bayes3-raw-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán Bayes3 so với Kỳ vọng thô Robust STL."
-
-render_single_yearly("Bayes3", "raw")
-```
-
-:::
-
-```{r}
-#| label: fig-bayes3-raw
-#| fig-cap: "Thuật toán Bayes3 so với kỳ vọng thô Robust STL."
-#| fig-width: 13.5
-#| fig-height: 6.4
-
-plot_single_algo("Bayes3", "raw")
-```
-
-Ở chuẩn `Raw` (@tbl-bayes3-raw-p, @tbl-bayes3-raw-y, @fig-bayes3-raw), `Bayes3` đạt $Se = `r p_fmt("Bayes3", "raw", "Se")`$, $Sp = `r p_fmt("Bayes3", "raw", "Sp")`$ và $F1 = `r p_fmt("Bayes3", "raw", "F1")`$.
-
-::::
+`Bayes3` giữ $Se = `r y_fmt("Bayes3", "2022-2023", "Se")`$ (`2022-2023`) và $`r y_fmt("Bayes3", "2025-2026", "Se")`$ (`2025-2026`), nhưng do phương sai tiên đoán hẹp kết hợp 2 năm gần nhất có mức nền thấp nên phát sinh dương tính giả đáng kể ở `2024-2025` (`FPR = `r y_fmt("Bayes3", "2024-2025", "FPR")``, `r y_fmt("Bayes3", "2024-2025", "Alert_Weeks", 0)` tuần báo; @tbl-bayes3-y, @fig-bayes3).
 
 ### RKI3
 
-`RKI3` sử dụng cấu hình mặc định `algo.rki3` ($b = 2, w = 4, \text{actY} = \text{FALSE}$), dùng chung 18 tuần lịch sử với `Bayes3` nhưng ước lượng giới hạn trên bằng $\bar{y} + 2s$.
-
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
+`RKI3` áp dụng mặc định `algo.rki3` ($b = 2, w = 4, \text{actY} = \text{FALSE}$), dùng chung cửa sổ 18 tuần với `Bayes3` nhưng tính ngưỡng theo $\bar{y} + 2s$.
 
 ```{r}
-#| label: tbl-rki3-upper-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán RKI3 so với Kỳ vọng trên Robust STL."
+#| label: tbl-rki3-y
+#| tbl-cap: "Hiệu suất từng năm của thuật toán RKI3 so với ngưỡng chuẩn Robust STL (Upper)."
 
-render_single_pooled("RKI3", "upper")
+render_single_yearly("RKI3")
 ```
 
-##### Cách 2: Chi tiết từng năm
-
 ```{r}
-#| label: tbl-rki3-upper-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán RKI3 so với Kỳ vọng trên Robust STL."
-
-render_single_yearly("RKI3", "upper")
-```
-
-:::
-
-```{r}
-#| label: fig-rki3-upper
-#| fig-cap: "Thuật toán RKI3 so với kỳ vọng trên Robust STL."
+#| label: fig-rki3
+#| fig-cap: "Ngưỡng cảnh báo của RKI3 so với ngưỡng chuẩn Robust STL (Upper) qua năm chu kỳ."
 #| fig-width: 13.5
 #| fig-height: 6.4
 
-plot_single_algo("RKI3", "upper")
+plot_single_algo("RKI3")
 ```
 
-Trong đánh giá tiến cứu với chuẩn `Upper` (@tbl-rki3-upper-p, @tbl-rki3-upper-y, @fig-rki3-upper), `RKI3` vượt qua `CDC` nhờ độ lệch chuẩn $s$ tính trên 18 tuần đối xứng ổn định hơn so với $n = 3$ tuần rời của `CDC`, đạt $Se = `r p_fmt("RKI3", "upper", "Se")`$, $Sp = `r p_fmt("RKI3", "upper", "Sp")`$, $F1 = `r p_fmt("RKI3", "upper", "F1")`$ và $J = `r p_fmt("RKI3", "upper", "Youden_J")`$ (`r p_fmt("RKI3", "upper", "FA_NonEpi_Yrs")` năm không dịch báo giả bền vững).
-
-#### Chuẩn Kỳ vọng thô (Raw)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
-```{r}
-#| label: tbl-rki3-raw-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán RKI3 so với Kỳ vọng thô Robust STL."
-
-render_single_pooled("RKI3", "raw")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: tbl-rki3-raw-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán RKI3 so với Kỳ vọng thô Robust STL."
-
-render_single_yearly("RKI3", "raw")
-```
-
-:::
-
-```{r}
-#| label: fig-rki3-raw
-#| fig-cap: "Thuật toán RKI3 so với kỳ vọng thô Robust STL."
-#| fig-width: 13.5
-#| fig-height: 6.4
-
-plot_single_algo("RKI3", "raw")
-```
-
-Ở chuẩn `Raw` (@tbl-rki3-raw-p, @tbl-rki3-raw-y, @fig-rki3-raw), `RKI3` đạt $Se = `r p_fmt("RKI3", "raw", "Se")`$, $Sp = `r p_fmt("RKI3", "raw", "Sp")`$ và $F1 = `r p_fmt("RKI3", "raw", "F1")`$.
+Nhờ ước lượng độ lệch chuẩn trên 18 tuần đối xứng, `RKI3` đạt $Se = `r y_fmt("RKI3", "2022-2023", "Se")`$, $F1 = `r y_fmt("RKI3", "2022-2023", "F1")`$ ở `2022-2023` và $Se = `r y_fmt("RKI3", "2025-2026", "Se")`$, $F1 = `r y_fmt("RKI3", "2025-2026", "F1")`$ ở `2025-2026`, đồng thời giữ `FPR` bằng `r y_fmt("RKI3", "2021-2022", "FPR")`, `r y_fmt("RKI3", "2023-2024", "FPR")` và `r y_fmt("RKI3", "2024-2025", "FPR")` trên ba năm không dịch (@tbl-rki3-y, @fig-rki3).
 
 ::::
 
 ## Nhóm thuật toán kết hợp dữ liệu lịch sử và năm hiện tại (`Historical + Current`)
 
-Các thuật toán nhóm này dùng đồng thời thông tin lịch sử quá khứ và quan sát gần nhất của năm kiểm định, gồm `Bayes2`, `RKI2` và ba biến thể `CUSUM`.
+Nhóm này sử dụng đồng thời số liệu lịch sử quá khứ và diễn tiến của năm đang giám sát, gồm `Bayes2`, `RKI2` và ba biến thể `CUSUM`.
+
+:::: {.panel-tabset}
 
 ### Bayes2
 
-`Bayes2` áp dụng mặc định `algo.bayes2` ($b = 1, w = 6, \text{actY} = \text{TRUE}, \alpha = 0.05$), kết hợp 6 tuần liền trước của năm hiện tại với 13 tuần đối xứng của năm bình thường gần nhất.
-
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
+`Bayes2` áp dụng mặc định `algo.bayes2` ($b = 1, w = 6, \text{actY} = \text{TRUE}, \alpha = 0.05$), kết hợp 6 tuần gần nhất của năm hiện tại với 13 tuần đối xứng của năm bình thường gần nhất.
 
 ```{r}
-#| label: tbl-bayes2-upper-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán Bayes2 so với Kỳ vọng trên Robust STL."
+#| label: tbl-bayes2-y
+#| tbl-cap: "Hiệu suất từng năm của thuật toán Bayes2 so với ngưỡng chuẩn Robust STL (Upper)."
 
-render_single_pooled("Bayes2", "upper")
+render_single_yearly("Bayes2")
 ```
 
-##### Cách 2: Chi tiết từng năm
-
 ```{r}
-#| label: tbl-bayes2-upper-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán Bayes2 so với Kỳ vọng trên Robust STL."
-
-render_single_yearly("Bayes2", "upper")
-```
-
-:::
-
-```{r}
-#| label: fig-bayes2-upper
-#| fig-cap: "Thuật toán Bayes2 so với kỳ vọng trên Robust STL."
+#| label: fig-bayes2
+#| fig-cap: "Ngưỡng cảnh báo của Bayes2 so với ngưỡng chuẩn Robust STL (Upper) qua năm chu kỳ."
 #| fig-width: 13.5
 #| fig-height: 6.4
 
-plot_single_algo("Bayes2", "upper")
+plot_single_algo("Bayes2")
 ```
 
-Theo chuẩn `Upper` (@tbl-bayes2-upper-p, @tbl-bayes2-upper-y, @fig-bayes2-upper), `Bayes2` duy trì $Se = `r p_fmt("Bayes2", "upper", "Se")`$ và phát hiện đủ `r p_fmt("Bayes2", "upper", "Detected_Epi")` đợt dịch, nhưng do phụ thuộc vào đúng 1 năm bình thường liền trước (như `2023-2024` rất thấp) nên phát sinh báo động giả bền vững ở `r p_fmt("Bayes2", "upper", "FA_NonEpi_Yrs")` năm không dịch, kéo $Sp$ gộp xuống `r p_fmt("Bayes2", "upper", "Sp")` ($F1 = `r p_fmt("Bayes2", "upper", "F1")`$).
-
-#### Chuẩn Kỳ vọng thô (Raw)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
-```{r}
-#| label: tbl-bayes2-raw-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán Bayes2 so với Kỳ vọng thô Robust STL."
-
-render_single_pooled("Bayes2", "raw")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: tbl-bayes2-raw-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán Bayes2 so với Kỳ vọng thô Robust STL."
-
-render_single_yearly("Bayes2", "raw")
-```
-
-:::
-
-```{r}
-#| label: fig-bayes2-raw
-#| fig-cap: "Thuật toán Bayes2 so với kỳ vọng thô Robust STL."
-#| fig-width: 13.5
-#| fig-height: 6.4
-
-plot_single_algo("Bayes2", "raw")
-```
-
-Ở chuẩn `Raw` (@tbl-bayes2-raw-p, @tbl-bayes2-raw-y, @fig-bayes2-raw), `Bayes2` đạt $Se = `r p_fmt("Bayes2", "raw", "Se")`$, $Sp = `r p_fmt("Bayes2", "raw", "Sp")`$ và $F1 = `r p_fmt("Bayes2", "raw", "F1")`$.
-
-::::
+`Bayes2` duy trì độ nhạy cao trên hai năm dịch (`2022-2023`: $Se = `r y_fmt("Bayes2", "2022-2023", "Se")`$; `2025-2026`: $Se = `r y_fmt("Bayes2", "2025-2026", "Se")`$), nhưng phụ thuộc mạnh vào mặt bằng ca của đúng 1 năm liền trước nên `FPR` tăng cao tại `2021-2022` (`r y_fmt("Bayes2", "2021-2022", "FPR")`) và `2024-2025` (`r y_fmt("Bayes2", "2024-2025", "FPR")`; @tbl-bayes2-y, @fig-bayes2).
 
 ### RKI2
 
-`RKI2` áp dụng mặc định `algo.rki2` ($b = 1, w = 6, \text{actY} = \text{TRUE}$), tính $\bar{y} + 2s$ trên 19 tuần gồm 6 tuần gần nhất của năm hiện tại và 13 tuần đối xứng của năm bình thường gần nhất.
-
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
+`RKI2` áp dụng mặc định `algo.rki2` ($b = 1, w = 6, \text{actY} = \text{TRUE}$), tính $\bar{y} + 2s$ trên 19 tuần gồm 6 tuần gần nhất năm hiện tại và 13 tuần đối xứng năm bình thường liền trước.
 
 ```{r}
-#| label: tbl-rki2-upper-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán RKI2 so với Kỳ vọng trên Robust STL."
+#| label: tbl-rki2-y
+#| tbl-cap: "Hiệu suất từng năm của thuật toán RKI2 so với ngưỡng chuẩn Robust STL (Upper)."
 
-render_single_pooled("RKI2", "upper")
+render_single_yearly("RKI2")
 ```
 
-##### Cách 2: Chi tiết từng năm
-
 ```{r}
-#| label: tbl-rki2-upper-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán RKI2 so với Kỳ vọng trên Robust STL."
-
-render_single_yearly("RKI2", "upper")
-```
-
-:::
-
-```{r}
-#| label: fig-rki2-upper
-#| fig-cap: "Thuật toán RKI2 so với kỳ vọng trên Robust STL."
+#| label: fig-rki2
+#| fig-cap: "Ngưỡng cảnh báo của RKI2 so với ngưỡng chuẩn Robust STL (Upper) qua năm chu kỳ."
 #| fig-width: 13.5
 #| fig-height: 6.4
 
-plot_single_algo("RKI2", "upper")
+plot_single_algo("RKI2")
 ```
 
-Tại chuẩn `Upper` (@tbl-rki2-upper-p, @tbl-rki2-upper-y, @fig-rki2-upper), khi trộn 6 tuần đang bùng dịch với 13 tuần nền thấp của năm trước, độ lệch chuẩn mẫu $s$ phình lớn khiến ngưỡng vượt đỉnh dịch sớm, làm $Se$ gộp chỉ đạt `r p_fmt("RKI2", "upper", "Se")` và $F1 = `r p_fmt("RKI2", "upper", "F1")`$ dù $Sp = `r p_fmt("RKI2", "upper", "Sp")`$.
+Khi trộn 6 tuần đang bùng dịch với 13 tuần nền thấp của năm trước, độ lệch chuẩn mẫu $s$ phình lớn khiến đường ngưỡng của `RKI2` vượt đỉnh sớm, kéo $Se$ giảm mạnh còn `r y_fmt("RKI2", "2022-2023", "Se")` (`2022-2023`) và `r y_fmt("RKI2", "2025-2026", "Se")` (`2025-2026`; @tbl-rki2-y, @fig-rki2).
 
-#### Chuẩn Kỳ vọng thô (Raw)
+### CUSUM
 
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
+`CUSUM` (`trans = "standard"`, `m = NULL`, `reset = FALSE`) chuẩn hóa độ lệch so với trung bình hằng số của các năm bình thường quá khứ theo độ lệch chuẩn Poisson $\sqrt{\mu}$ qua ba cặp $(k, h)$.
 
 ```{r}
-#| label: tbl-rki2-raw-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán RKI2 so với Kỳ vọng thô Robust STL."
+#| label: tbl-cusumstd-y
+#| tbl-cap: "Hiệu suất từng năm của thuật toán CUSUM (chuẩn hóa Poisson) theo ba cấu hình (k, h) so với ngưỡng chuẩn Robust STL (Upper)."
 
-render_single_pooled("RKI2", "raw")
+render_cusum_yearly("CUSUM")
 ```
 
-##### Cách 2: Chi tiết từng năm
-
 ```{r}
-#| label: tbl-rki2-raw-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán RKI2 so với Kỳ vọng thô Robust STL."
-
-render_single_yearly("RKI2", "raw")
-```
-
-:::
-
-```{r}
-#| label: fig-rki2-raw
-#| fig-cap: "Thuật toán RKI2 so với kỳ vọng thô Robust STL."
-#| fig-width: 13.5
-#| fig-height: 6.4
-
-plot_single_algo("RKI2", "raw")
-```
-
-Ở chuẩn `Raw` (@tbl-rki2-raw-p, @tbl-rki2-raw-y, @fig-rki2-raw), `RKI2` duy trì $Sp = `r p_fmt("RKI2", "raw", "Sp")`$ nhưng $Se$ thấp (`r p_fmt("RKI2", "raw", "Se")`, $F1 = `r p_fmt("RKI2", "raw", "F1")`$).
-
-::::
-
-### CUSUM (Chuẩn hóa Poisson)
-
-`CUSUM` (`trans = "standard"`, `m = NULL`, `reset = FALSE`) chuẩn hóa độ lệch so với trung bình hằng số của các năm bình thường quá khứ theo độ lệch chuẩn Poisson $\sqrt{\mu}$, đánh giá qua ba cặp $(k, h)$.
-
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
-```{r}
-#| label: tbl-cusumstd-upper-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán CUSUM (chuẩn hóa Poisson) theo ba kịch bản k, h so với Kỳ vọng trên Robust STL."
-
-render_cusum_pooled("CUSUM", "upper")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: tbl-cusumstd-upper-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán CUSUM (chuẩn hóa Poisson) theo ba kịch bản k, h so với Kỳ vọng trên Robust STL."
-
-render_cusum_yearly("CUSUM", "upper")
-```
-
-:::
-
-```{r}
-#| label: fig-cusumstd-upper
-#| fig-cap: "Thuật toán CUSUM (chuẩn hóa Poisson) theo ba kịch bản k, h so với kỳ vọng trên Robust STL."
+#| label: fig-cusumstd
+#| fig-cap: "Ngưỡng cảnh báo của CUSUM (chuẩn hóa Poisson) theo ba cấu hình (k, h) so với ngưỡng chuẩn Robust STL (Upper)."
 #| fig-width: 14.5
 #| fig-height: 9.2
 
-plot_cusum_algo("CUSUM", "upper")
+plot_cusum_algo("CUSUM")
 ```
 
-Ở chuẩn `Upper` (@tbl-cusumstd-upper-p, @tbl-cusumstd-upper-y, @fig-cusumstd-upper), việc tăng $(k, h)$ lên `(2.00, 5.00)` vẫn không khắc phục được hiện tượng ngưỡng tụt về 0 (`r p_fmt("CUSUM (k=2.00, h=5.00)", "upper", "Zero_UB_Weeks", 0)` tuần ngưỡng bằng 0) và vẫn phát sinh báo động giả kéo dài ở năm bình thường `2024-2025` (`r p_fmt("CUSUM (k=2.00, h=5.00)", "upper", "FA_NonEpi_Yrs")` năm không dịch báo giả, $Sp = `r p_fmt("CUSUM (k=2.00, h=5.00)", "upper", "Sp")`$).
-
-#### Chuẩn Kỳ vọng thô (Raw)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
-```{r}
-#| label: tbl-cusumstd-raw-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán CUSUM (chuẩn hóa Poisson) theo ba kịch bản k, h so với Kỳ vọng thô Robust STL."
-
-render_cusum_pooled("CUSUM", "raw")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: tbl-cusumstd-raw-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán CUSUM (chuẩn hóa Poisson) theo ba kịch bản k, h so với Kỳ vọng thô Robust STL."
-
-render_cusum_yearly("CUSUM", "raw")
-```
-
-:::
-
-```{r}
-#| label: fig-cusumstd-raw
-#| fig-cap: "Thuật toán CUSUM (chuẩn hóa Poisson) theo ba kịch bản k, h so với kỳ vọng thô Robust STL."
-#| fig-width: 14.5
-#| fig-height: 9.2
-
-plot_cusum_algo("CUSUM", "raw")
-```
-
-Ở chuẩn `Raw` (@tbl-cusumstd-raw-p, @tbl-cusumstd-raw-y, @fig-cusumstd-raw), cấu hình `k = 2.00, h = 5.00` đạt $Se = `r p_fmt("CUSUM (k=2.00, h=5.00)", "raw", "Se")`$, $Sp = `r p_fmt("CUSUM (k=2.00, h=5.00)", "raw", "Sp")`$ và $F1 = `r p_fmt("CUSUM (k=2.00, h=5.00)", "raw", "F1")`$.
-
-::::
+Do giả định phương sai Poisson quá hẹp và nền hằng số không có yếu tố mùa vụ, việc tăng $(k, h)$ lên `(2.00, 5.00)` vẫn để ngưỡng tụt về 0 sau đỉnh ở cả hai năm dịch (`2022-2023`: `r y_fmt("CUSUM (k=2.00, h=5.00)", "2022-2023", "Zero_UB_Weeks", 0)` tuần; `2025-2026`: `r y_fmt("CUSUM (k=2.00, h=5.00)", "2025-2026", "Zero_UB_Weeks", 0)` tuần) và gây `FPR = `r y_fmt("CUSUM (k=2.00, h=5.00)", "2024-2025", "FPR")`` ở năm bình thường `2024-2025` (@tbl-cusumstd-y, @fig-cusumstd).
 
 ### CUSUM Rossi
 
-`CUSUM Rossi` (`trans = "rossi"`) áp dụng phép biến đổi ổn định hóa phương sai Poisson của Rossi và kiểm chứng trên cùng ba cặp $(k, h)$.
-
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
+`CUSUM Rossi` (`trans = "rossi"`) áp dụng phép biến đổi ổn định hóa phương sai Poisson của Rossi trên cùng ba cặp $(k, h)$.
 
 ```{r}
-#| label: tbl-cusumrossi-upper-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán CUSUM Rossi theo ba kịch bản k, h so với Kỳ vọng trên Robust STL."
+#| label: tbl-cusumrossi-y
+#| tbl-cap: "Hiệu suất từng năm của thuật toán CUSUM Rossi theo ba cấu hình (k, h) so với ngưỡng chuẩn Robust STL (Upper)."
 
-render_cusum_pooled("CUSUM Rossi", "upper")
+render_cusum_yearly("CUSUM Rossi")
 ```
 
-##### Cách 2: Chi tiết từng năm
-
 ```{r}
-#| label: tbl-cusumrossi-upper-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán CUSUM Rossi theo ba kịch bản k, h so với Kỳ vọng trên Robust STL."
-
-render_cusum_yearly("CUSUM Rossi", "upper")
-```
-
-:::
-
-```{r}
-#| label: fig-cusumrossi-upper
-#| fig-cap: "Thuật toán CUSUM Rossi theo ba kịch bản k, h so với kỳ vọng trên Robust STL."
+#| label: fig-cusumrossi
+#| fig-cap: "Ngưỡng cảnh báo của CUSUM Rossi theo ba cấu hình (k, h) so với ngưỡng chuẩn Robust STL (Upper)."
 #| fig-width: 14.5
 #| fig-height: 9.2
 
-plot_cusum_algo("CUSUM Rossi", "upper")
+plot_cusum_algo("CUSUM Rossi")
 ```
 
-Vì vẫn dựa trên giả định phân phối Poisson, `CUSUM Rossi` cho kết quả gần trùng khớp với `CUSUM` chuẩn hóa tiêu chuẩn trên cả ba cấu hình $(k, h)$ ở chuẩn `Upper` (`k = 2.00, h = 5.00` đạt $Se = `r p_fmt("CUSUM Rossi (k=2.00, h=5.00)", "upper", "Se")`$, $Sp = `r p_fmt("CUSUM Rossi (k=2.00, h=5.00)", "upper", "Sp")`$ và $F1 = `r p_fmt("CUSUM Rossi (k=2.00, h=5.00)", "upper", "F1")`$; @tbl-cusumrossi-upper-p, @tbl-cusumrossi-upper-y, @fig-cusumrossi-upper).
+Do vẫn dựa trên giả định nền Poisson, `CUSUM Rossi` cho diễn tiến gần trùng khớp với `CUSUM` tiêu chuẩn trên cả ba cặp $(k, h)$, duy trì `FPR = `r y_fmt("CUSUM Rossi (k=2.00, h=5.00)", "2024-2025", "FPR")`` tại `2024-2025` và trạng thái khóa ngưỡng bằng 0 ở pha sau đỉnh của hai năm dịch (@tbl-cusumrossi-y, @fig-cusumrossi).
 
-#### Chuẩn Kỳ vọng thô (Raw)
+### CUSUM NegBin
 
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
+`CUSUM Negative Binomial` (`trans = "pearsonNegBin"`) chuẩn hóa theo độ lệch chuẩn Nhị thức âm $\sqrt{\mu + \alpha\mu^2}$ nhằm tính đến hiện tượng phân tán quá mức.
 
 ```{r}
-#| label: tbl-cusumrossi-raw-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán CUSUM Rossi theo ba kịch bản k, h so với Kỳ vọng thô Robust STL."
+#| label: tbl-cusumnb-y
+#| tbl-cap: "Hiệu suất từng năm của thuật toán CUSUM Negative Binomial theo ba cấu hình (k, h) so với ngưỡng chuẩn Robust STL (Upper)."
 
-render_cusum_pooled("CUSUM Rossi", "raw")
+render_cusum_yearly("CUSUM NegBin")
 ```
 
-##### Cách 2: Chi tiết từng năm
-
 ```{r}
-#| label: tbl-cusumrossi-raw-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán CUSUM Rossi theo ba kịch bản k, h so với Kỳ vọng thô Robust STL."
-
-render_cusum_yearly("CUSUM Rossi", "raw")
-```
-
-:::
-
-```{r}
-#| label: fig-cusumrossi-raw
-#| fig-cap: "Thuật toán CUSUM Rossi theo ba kịch bản k, h so với kỳ vọng thô Robust STL."
+#| label: fig-cusumnb
+#| fig-cap: "Ngưỡng cảnh báo của CUSUM Negative Binomial theo ba cấu hình (k, h) so với ngưỡng chuẩn Robust STL (Upper)."
 #| fig-width: 14.5
 #| fig-height: 9.2
 
-plot_cusum_algo("CUSUM Rossi", "raw")
+plot_cusum_algo("CUSUM NegBin")
 ```
 
-Ở chuẩn `Raw` (@tbl-cusumrossi-raw-p, @tbl-cusumrossi-raw-y, @fig-cusumrossi-raw), cấu hình `k = 2.00, h = 5.00` đạt $Se = `r p_fmt("CUSUM Rossi (k=2.00, h=5.00)", "raw", "Se")`$, $Sp = `r p_fmt("CUSUM Rossi (k=2.00, h=5.00)", "raw", "Sp")`$ và $F1 = `r p_fmt("CUSUM Rossi (k=2.00, h=5.00)", "raw", "F1")`$.
-
-::::
-
-### CUSUM Negative Binomial
-
-`CUSUM Negative Binomial` (`trans = "pearsonNegBin"`) chuẩn hóa theo độ lệch chuẩn Nhị thức âm $\sqrt{\mu + \alpha\mu^2}$ nhằm phản ánh tính phân tán quá mức của dữ liệu giám sát.
-
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
-```{r}
-#| label: tbl-cusumnb-upper-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán CUSUM Negative Binomial theo ba kịch bản k, h so với Kỳ vọng trên Robust STL."
-
-render_cusum_pooled("CUSUM NegBin", "upper")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: tbl-cusumnb-upper-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán CUSUM Negative Binomial theo ba kịch bản k, h so với Kỳ vọng trên Robust STL."
-
-render_cusum_yearly("CUSUM NegBin", "upper")
-```
-
-:::
-
-```{r}
-#| label: fig-cusumnb-upper
-#| fig-cap: "Thuật toán CUSUM Negative Binomial theo ba kịch bản k, h so với kỳ vọng trên Robust STL."
-#| fig-width: 14.5
-#| fig-height: 9.2
-
-plot_cusum_algo("CUSUM NegBin", "upper")
-```
-
-Ở chuẩn `Upper` (@tbl-cusumnb-upper-p, @tbl-cusumnb-upper-y, @fig-cusumnb-upper), việc tính đến phân tán quá mức kết hợp tăng $(k, h)$ lên `(1.50, 4.00)` hoặc `(2.00, 5.00)` giúp `CUSUM NegBin` triệt tiêu hoàn toàn báo động giả trên cả 3 năm không dịch (`r p_fmt("CUSUM NegBin (k=2.00, h=5.00)", "upper", "FA_NonEpi_Yrs")` năm, $Sp = `r p_fmt("CUSUM NegBin (k=2.00, h=5.00)", "upper", "Sp")`$, $F1 = `r p_fmt("CUSUM NegBin (k=2.00, h=5.00)", "upper", "F1")`$). Tuy nhiên, trên 2 năm dịch lớn, do `reset = FALSE`, ngưỡng vẫn bị khóa ở mức 0 sau khi dịch qua đỉnh.
-
-#### Chuẩn Kỳ vọng thô (Raw)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
-```{r}
-#| label: tbl-cusumnb-raw-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán CUSUM Negative Binomial theo ba kịch bản k, h so với Kỳ vọng thô Robust STL."
-
-render_cusum_pooled("CUSUM NegBin", "raw")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: tbl-cusumnb-raw-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán CUSUM Negative Binomial theo ba kịch bản k, h so với Kỳ vọng thô Robust STL."
-
-render_cusum_yearly("CUSUM NegBin", "raw")
-```
-
-:::
-
-```{r}
-#| label: fig-cusumnb-raw
-#| fig-cap: "Thuật toán CUSUM Negative Binomial theo ba kịch bản k, h so với kỳ vọng thô Robust STL."
-#| fig-width: 14.5
-#| fig-height: 9.2
-
-plot_cusum_algo("CUSUM NegBin", "raw")
-```
-
-Ở chuẩn `Raw` (@tbl-cusumnb-raw-p, @tbl-cusumnb-raw-y, @fig-cusumnb-raw), tăng $(k, h)$ từ `(1.04, 2.26)` lên `(2.00, 5.00)` đưa $Sp$ gộp lên `r p_fmt("CUSUM NegBin (k=2.00, h=5.00)", "raw", "Sp")` ($Se = `r p_fmt("CUSUM NegBin (k=2.00, h=5.00)", "raw", "Se")`$, $F1 = `r p_fmt("CUSUM NegBin (k=2.00, h=5.00)", "raw", "F1")`$).
+Ở cấu hình `(1.50, 4.00)` và `(2.00, 5.00)`, `CUSUM NegBin` giữ `FPR = 0.000` trên cả ba năm không dịch và đạt $F1 = `r y_fmt("CUSUM NegBin (k=2.00, h=5.00)", "2022-2023", "F1")`$ (`2022-2023`), $F1 = `r y_fmt("CUSUM NegBin (k=2.00, h=5.00)", "2025-2026", "F1")`$ (`2025-2026`), song vẫn bị khóa ngưỡng về 0 ở cuối chu kỳ các năm dịch do không đặt lại (`reset = FALSE`; @tbl-cusumnb-y, @fig-cusumnb).
 
 ::::
 
 ## Nhóm thuật toán thuần dữ liệu năm hiện tại (`Current only`)
 
-Các thuật toán thuộc nhóm này chỉ dùng cửa sổ trượt ngắn hạn trong năm hiện tại (`Bayes1`, `RKI1`, `EARS C1/C2/C3`), đo trực tiếp tốc độ gia tăng ca mắc ngắn hạn.
+Nhóm này chỉ sử dụng cửa sổ trượt ngắn hạn trong năm hiện tại (`Bayes1`, `RKI1`, `EARS C1/C2/C3`), phản ánh tốc độ gia tăng ca mắc ngắn hạn.
+
+:::: {.panel-tabset}
 
 ### Bayes1
 
 `Bayes1` áp dụng mặc định `algo.bayes1` ($b = 0, w = 6, \text{actY} = \text{TRUE}, \alpha = 0.05$) trên 6 tuần liền trước.
 
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
 ```{r}
-#| label: tbl-bayes1-upper-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán Bayes1 so với Kỳ vọng trên Robust STL."
+#| label: tbl-bayes1-y
+#| tbl-cap: "Hiệu suất từng năm của thuật toán Bayes1 so với ngưỡng chuẩn Robust STL (Upper)."
 
-render_single_pooled("Bayes1", "upper")
+render_single_yearly("Bayes1")
 ```
 
-##### Cách 2: Chi tiết từng năm
-
 ```{r}
-#| label: tbl-bayes1-upper-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán Bayes1 so với Kỳ vọng trên Robust STL."
-
-render_single_yearly("Bayes1", "upper")
-```
-
-:::
-
-```{r}
-#| label: fig-bayes1-upper
-#| fig-cap: "Thuật toán Bayes1 so với kỳ vọng trên Robust STL."
+#| label: fig-bayes1
+#| fig-cap: "Ngưỡng cảnh báo của Bayes1 so với ngưỡng chuẩn Robust STL (Upper) qua năm chu kỳ."
 #| fig-width: 13.5
 #| fig-height: 6.4
 
-plot_single_algo("Bayes1", "upper")
+plot_single_algo("Bayes1")
 ```
 
-Khi kiểm định mở rộng sang các năm không dịch (@tbl-bayes1-upper-p, @tbl-bayes1-upper-y, @fig-bayes1-upper), `Bayes1` bộc lộ rõ nhược điểm kép: vừa bị hiệu ứng che lấp dịch (*masking effect*) trên 2 năm dịch ($Se = `r p_fmt("Bayes1", "upper", "Se")`$), vừa phát sinh báo động giả bền vững trên cả `r p_fmt("Bayes1", "upper", "FA_NonEpi_Yrs")` năm không dịch mỗi khi số ca tăng nhịp mùa mưa bình thường hoặc hồi phục từ đáy thấp năm `2021-2022` ($Sp = `r p_fmt("Bayes1", "upper", "Sp")`$, $F1 = `r p_fmt("Bayes1", "upper", "F1")`$).
-
-#### Chuẩn Kỳ vọng thô (Raw)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
-```{r}
-#| label: tbl-bayes1-raw-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán Bayes1 so với Kỳ vọng thô Robust STL."
-
-render_single_pooled("Bayes1", "raw")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: tbl-bayes1-raw-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán Bayes1 so với Kỳ vọng thô Robust STL."
-
-render_single_yearly("Bayes1", "raw")
-```
-
-:::
-
-```{r}
-#| label: fig-bayes1-raw
-#| fig-cap: "Thuật toán Bayes1 so với kỳ vọng thô Robust STL."
-#| fig-width: 13.5
-#| fig-height: 6.4
-
-plot_single_algo("Bayes1", "raw")
-```
-
-Ở chuẩn `Raw` (@tbl-bayes1-raw-p, @tbl-bayes1-raw-y, @fig-bayes1-raw), `Bayes1` đạt $Se = `r p_fmt("Bayes1", "raw", "Se")`$, $Sp = `r p_fmt("Bayes1", "raw", "Sp")`$ và $F1 = `r p_fmt("Bayes1", "raw", "F1")`$.
-
-::::
+`Bayes1` phát hiện sớm trên hai năm dịch (`Lead_Time_Peak` đạt `r y_fmt("Bayes1", "2022-2023", "Lead_Time_Peak", 0)` và `r y_fmt("Bayes1", "2025-2026", "Lead_Time_Peak", 0)` tuần) nhưng tắt cảnh báo sớm do hiệu ứng che lấp dịch ($Se = `r y_fmt("Bayes1", "2022-2023", "Se")`$ và `r y_fmt("Bayes1", "2025-2026", "Se")`), đồng thời tạo chuỗi dương tính giả bền vững trên cả ba năm không dịch (`FPR` từ `r y_fmt("Bayes1", "2023-2024", "FPR")` đến `r y_fmt("Bayes1", "2021-2022", "FPR")`; @tbl-bayes1-y, @fig-bayes1).
 
 ### RKI1
 
 `RKI1` áp dụng mặc định `algo.rki1` ($b = 0, w = 6, \text{actY} = \text{TRUE}$), tính ngưỡng $\bar{y} + 2s$ trên 6 tuần liền trước.
 
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
 ```{r}
-#| label: tbl-rki1-upper-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán RKI1 so với Kỳ vọng trên Robust STL."
+#| label: tbl-rki1-y
+#| tbl-cap: "Hiệu suất từng năm của thuật toán RKI1 so với ngưỡng chuẩn Robust STL (Upper)."
 
-render_single_pooled("RKI1", "upper")
+render_single_yearly("RKI1")
 ```
 
-##### Cách 2: Chi tiết từng năm
-
 ```{r}
-#| label: tbl-rki1-upper-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán RKI1 so với Kỳ vọng trên Robust STL."
-
-render_single_yearly("RKI1", "upper")
-```
-
-:::
-
-```{r}
-#| label: fig-rki1-upper
-#| fig-cap: "Thuật toán RKI1 so với kỳ vọng trên Robust STL."
+#| label: fig-rki1
+#| fig-cap: "Ngưỡng cảnh báo của RKI1 so với ngưỡng chuẩn Robust STL (Upper) qua năm chu kỳ."
 #| fig-width: 13.5
 #| fig-height: 6.4
 
-plot_single_algo("RKI1", "upper")
+plot_single_algo("RKI1")
 ```
 
-Ở chuẩn `Upper` (@tbl-rki1-upper-p, @tbl-rki1-upper-y, @fig-rki1-upper), `RKI1` có độ nhạy gộp thấp (`r p_fmt("RKI1", "upper", "Se")`, $F1 = `r p_fmt("RKI1", "upper", "F1")`$) do tắt cảnh báo sớm trước đỉnh, đồng thời vẫn tạo chuỗi báo giả bền vững ở `r p_fmt("RKI1", "upper", "FA_NonEpi_Yrs")` năm không dịch ($Sp = `r p_fmt("RKI1", "upper", "Sp")`$).
-
-#### Chuẩn Kỳ vọng thô (Raw)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
-```{r}
-#| label: tbl-rki1-raw-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán RKI1 so với Kỳ vọng thô Robust STL."
-
-render_single_pooled("RKI1", "raw")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: tbl-rki1-raw-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán RKI1 so với Kỳ vọng thô Robust STL."
-
-render_single_yearly("RKI1", "raw")
-```
-
-:::
-
-```{r}
-#| label: fig-rki1-raw
-#| fig-cap: "Thuật toán RKI1 so với kỳ vọng thô Robust STL."
-#| fig-width: 13.5
-#| fig-height: 6.4
-
-plot_single_algo("RKI1", "raw")
-```
-
-Ở chuẩn `Raw` (@tbl-rki1-raw-p, @tbl-rki1-raw-y, @fig-rki1-raw), `RKI1` ghi nhận $Se = `r p_fmt("RKI1", "raw", "Se")`$, $Sp = `r p_fmt("RKI1", "raw", "Sp")`$ và $F1 = `r p_fmt("RKI1", "raw", "F1")`$.
-
-::::
+`RKI1` có độ nhạy thấp trên hai năm dịch (`2022-2023`: `r y_fmt("RKI1", "2022-2023", "Se")`; `2025-2026`: `r y_fmt("RKI1", "2025-2026", "Se")`) và vẫn phát sinh cảnh báo dương tính giả bền vững trên cả ba năm không dịch (`FPR` từ `r y_fmt("RKI1", "2024-2025", "FPR")` đến `r y_fmt("RKI1", "2021-2022", "FPR")`; @tbl-rki1-y, @fig-rki1).
 
 ### EARS C1
 
 `EARS C1` sử dụng cửa sổ trượt 7 tuần liền kề ($t-7$ đến $t-1$) không có khoảng đệm với $\alpha = 0.001$.
 
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
 ```{r}
-#| label: tbl-earsc1-upper-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán EARS C1 so với Kỳ vọng trên Robust STL."
+#| label: tbl-earsc1-y
+#| tbl-cap: "Hiệu suất từng năm của thuật toán EARS C1 so với ngưỡng chuẩn Robust STL (Upper)."
 
-render_single_pooled("EARS C1", "upper")
+render_single_yearly("EARS C1")
 ```
 
-##### Cách 2: Chi tiết từng năm
-
 ```{r}
-#| label: tbl-earsc1-upper-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán EARS C1 so với Kỳ vọng trên Robust STL."
-
-render_single_yearly("EARS C1", "upper")
-```
-
-:::
-
-```{r}
-#| label: fig-earsc1-upper
-#| fig-cap: "Thuật toán EARS C1 so với kỳ vọng trên Robust STL."
+#| label: fig-earsc1
+#| fig-cap: "Ngưỡng cảnh báo của EARS C1 so với ngưỡng chuẩn Robust STL (Upper) qua năm chu kỳ."
 #| fig-width: 13.5
 #| fig-height: 6.4
 
-plot_single_algo("EARS C1", "upper")
+plot_single_algo("EARS C1")
 ```
 
-Theo chuẩn `Upper` (@tbl-earsc1-upper-p, @tbl-earsc1-upper-y, @fig-earsc1-upper), `EARS C1` không phát sinh báo giả bền vững ở các năm không dịch (`r p_fmt("EARS C1", "upper", "FA_NonEpi_Yrs")`, $Sp = `r p_fmt("EARS C1", "upper", "Sp")`$), nhưng lại bỏ sót đợt dịch `2025-2026` (chỉ đạt `r p_fmt("EARS C1", "upper", "Detected_Epi")` đợt dịch, $Se = `r p_fmt("EARS C1", "upper", "Se")`$ và $F1 = `r p_fmt("EARS C1", "upper", "F1")`$).
-
-#### Chuẩn Kỳ vọng thô (Raw)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
-```{r}
-#| label: tbl-earsc1-raw-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán EARS C1 so với Kỳ vọng thô Robust STL."
-
-render_single_pooled("EARS C1", "raw")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: tbl-earsc1-raw-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán EARS C1 so với Kỳ vọng thô Robust STL."
-
-render_single_yearly("EARS C1", "raw")
-```
-
-:::
-
-```{r}
-#| label: fig-earsc1-raw
-#| fig-cap: "Thuật toán EARS C1 so với kỳ vọng thô Robust STL."
-#| fig-width: 13.5
-#| fig-height: 6.4
-
-plot_single_algo("EARS C1", "raw")
-```
-
-Ở chuẩn `Raw` (@tbl-earsc1-raw-p, @tbl-earsc1-raw-y, @fig-earsc1-raw), `EARS C1` đạt $Se = `r p_fmt("EARS C1", "raw", "Se")`$, $Sp = `r p_fmt("EARS C1", "raw", "Sp")`$ và $F1 = `r p_fmt("EARS C1", "raw", "F1")`$.
-
-::::
+`EARS C1` giữ `FPR` rất thấp trên ba năm không dịch (`r y_fmt("EARS C1", "2021-2022", "FPR")`, `r y_fmt("EARS C1", "2023-2024", "FPR")`, `r y_fmt("EARS C1", "2024-2025", "FPR")`, không có chuỗi bền vững), nhưng độ nhạy quá thấp ở hai năm dịch (`2022-2023`: `r y_fmt("EARS C1", "2022-2023", "Se")`; `2025-2026`: `r y_fmt("EARS C1", "2025-2026", "Se")`, không đạt chuỗi $\ge 3$ tuần ở `2025-2026`; @tbl-earsc1-y, @fig-earsc1).
 
 ### EARS C2
 
 `EARS C2` chèn khoảng đệm 2 tuần trước tuần đánh giá (cửa sổ $t-9$ đến $t-3$, $\alpha = 0.001$).
 
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
 ```{r}
-#| label: tbl-earsc2-upper-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán EARS C2 so với Kỳ vọng trên Robust STL."
+#| label: tbl-earsc2-y
+#| tbl-cap: "Hiệu suất từng năm của thuật toán EARS C2 so với ngưỡng chuẩn Robust STL (Upper)."
 
-render_single_pooled("EARS C2", "upper")
+render_single_yearly("EARS C2")
 ```
 
-##### Cách 2: Chi tiết từng năm
-
 ```{r}
-#| label: tbl-earsc2-upper-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán EARS C2 so với Kỳ vọng trên Robust STL."
-
-render_single_yearly("EARS C2", "upper")
-```
-
-:::
-
-```{r}
-#| label: fig-earsc2-upper
-#| fig-cap: "Thuật toán EARS C2 so với kỳ vọng trên Robust STL."
+#| label: fig-earsc2
+#| fig-cap: "Ngưỡng cảnh báo của EARS C2 so với ngưỡng chuẩn Robust STL (Upper) qua năm chu kỳ."
 #| fig-width: 13.5
 #| fig-height: 6.4
 
-plot_single_algo("EARS C2", "upper")
+plot_single_algo("EARS C2")
 ```
 
-Ở chuẩn `Upper` (@tbl-earsc2-upper-p, @tbl-earsc2-upper-y, @fig-earsc2-upper), `EARS C2` phát hiện đủ `r p_fmt("EARS C2", "upper", "Detected_Epi")` đợt dịch sớm trước đỉnh (`r p_fmt("EARS C2", "upper", "Lead_Summary")` tuần), song bị báo giả bền vững trên cả `r p_fmt("EARS C2", "upper", "FA_NonEpi_Yrs")` năm không dịch khi số ca tăng nhẹ theo mùa và đạt $Se = `r p_fmt("EARS C2", "upper", "Se")`$, $Sp = `r p_fmt("EARS C2", "upper", "Sp")`$, $F1 = `r p_fmt("EARS C2", "upper", "F1")`$.
-
-#### Chuẩn Kỳ vọng thô (Raw)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
-```{r}
-#| label: tbl-earsc2-raw-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán EARS C2 so với Kỳ vọng thô Robust STL."
-
-render_single_pooled("EARS C2", "raw")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: tbl-earsc2-raw-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán EARS C2 so với Kỳ vọng thô Robust STL."
-
-render_single_yearly("EARS C2", "raw")
-```
-
-:::
-
-```{r}
-#| label: fig-earsc2-raw
-#| fig-cap: "Thuật toán EARS C2 so với kỳ vọng thô Robust STL."
-#| fig-width: 13.5
-#| fig-height: 6.4
-
-plot_single_algo("EARS C2", "raw")
-```
-
-Ở chuẩn `Raw` (@tbl-earsc2-raw-p, @tbl-earsc2-raw-y, @fig-earsc2-raw), `EARS C2` đạt $Se = `r p_fmt("EARS C2", "raw", "Se")`$, $Sp = `r p_fmt("EARS C2", "raw", "Sp")`$ và $F1 = `r p_fmt("EARS C2", "raw", "F1")`$.
-
-::::
+Khoảng đệm 2 tuần giúp `EARS C2` phát hiện sớm cả hai đợt dịch (`Lead_Time_Peak` đạt `r y_fmt("EARS C2", "2022-2023", "Lead_Time_Peak", 0)` và `r y_fmt("EARS C2", "2025-2026", "Lead_Time_Peak", 0)` tuần), song độ nhạy toàn mùa vẫn thấp (`r y_fmt("EARS C2", "2022-2023", "Se")` và `r y_fmt("EARS C2", "2025-2026", "Se")`) kèm dương tính giả bền vững ở cả ba năm không dịch (`FPR` từ `r y_fmt("EARS C2", "2021-2022", "FPR")` đến `r y_fmt("EARS C2", "2024-2025", "FPR")`; @tbl-earsc2-y, @fig-earsc2).
 
 ### EARS C3
 
 `EARS C3` cộng dồn các độ lệch dương của thống kê $C_2$ qua 3 tuần liên tiếp ($t, t-1, t-2$) với $\alpha = 0.025$.
 
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
 ```{r}
-#| label: tbl-earsc3-upper-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán EARS C3 so với Kỳ vọng trên Robust STL."
+#| label: tbl-earsc3-y
+#| tbl-cap: "Hiệu suất từng năm của thuật toán EARS C3 so với ngưỡng chuẩn Robust STL (Upper)."
 
-render_single_pooled("EARS C3", "upper")
+render_single_yearly("EARS C3")
 ```
 
-##### Cách 2: Chi tiết từng năm
-
 ```{r}
-#| label: tbl-earsc3-upper-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán EARS C3 so với Kỳ vọng trên Robust STL."
-
-render_single_yearly("EARS C3", "upper")
-```
-
-:::
-
-```{r}
-#| label: fig-earsc3-upper
-#| fig-cap: "Thuật toán EARS C3 so với kỳ vọng trên Robust STL."
+#| label: fig-earsc3
+#| fig-cap: "Ngưỡng cảnh báo của EARS C3 so với ngưỡng chuẩn Robust STL (Upper) qua năm chu kỳ."
 #| fig-width: 13.5
 #| fig-height: 6.4
 
-plot_single_algo("EARS C3", "upper")
+plot_single_algo("EARS C3")
 ```
 
-Theo chuẩn `Upper` (@tbl-earsc3-upper-p, @tbl-earsc3-upper-y, @fig-earsc3-upper), `EARS C3` đạt độ nhạy cao nhất trong nhóm EARS (`r p_fmt("EARS C3", "upper", "Se")`, phát hiện đủ `r p_fmt("EARS C3", "upper", "Detected_Epi")` đợt dịch với trung vị báo trước đỉnh `r p_fmt("EARS C3", "upper", "Lead_Summary")` tuần), nhưng cũng ghi nhận báo giả bền vững ở cả `r p_fmt("EARS C3", "upper", "FA_NonEpi_Yrs")` năm không dịch ($Sp = `r p_fmt("EARS C3", "upper", "Sp")`$, $F1 = `r p_fmt("EARS C3", "upper", "F1")`$).
-
-#### Chuẩn Kỳ vọng thô (Raw)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
-```{r}
-#| label: tbl-earsc3-raw-p
-#| tbl-cap: "Hiệu suất phát hiện gộp 260 tuần của thuật toán EARS C3 so với Kỳ vọng thô Robust STL."
-
-render_single_pooled("EARS C3", "raw")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: tbl-earsc3-raw-y
-#| tbl-cap: "Hiệu suất phát hiện từng năm của thuật toán EARS C3 so với Kỳ vọng thô Robust STL."
-
-render_single_yearly("EARS C3", "raw")
-```
-
-:::
-
-```{r}
-#| label: fig-earsc3-raw
-#| fig-cap: "Thuật toán EARS C3 so với kỳ vọng thô Robust STL."
-#| fig-width: 13.5
-#| fig-height: 6.4
-
-plot_single_algo("EARS C3", "raw")
-```
-
-Ở chuẩn `Raw` (@tbl-earsc3-raw-p, @tbl-earsc3-raw-y, @fig-earsc3-raw), `EARS C3` đạt $Se = `r p_fmt("EARS C3", "raw", "Se")`$, $Sp = `r p_fmt("EARS C3", "raw", "Sp")`$ và $F1 = `r p_fmt("EARS C3", "raw", "F1")`$.
+Trong ba biến thể EARS, `EARS C3` đạt độ nhạy cao nhất trên hai năm dịch (`2022-2023`: `r y_fmt("EARS C3", "2022-2023", "Se")`, `2025-2026`: `r y_fmt("EARS C3", "2025-2026", "Se")`) nhưng đồng thời có `FPR` cao nhất trên ba năm không dịch (`r y_fmt("EARS C3", "2021-2022", "FPR")`, `r y_fmt("EARS C3", "2023-2024", "FPR")`, `r y_fmt("EARS C3", "2024-2025", "FPR")`; @tbl-earsc3-y, @fig-earsc3).
 
 ::::
 
 # Tổng hợp so sánh giữa các thuật toán
 
-:::: {.panel-tabset group="gold-mode"}
-
-#### Chuẩn Ngưỡng trên (Upper)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
+## Hiệu suất trên các năm dịch bất thường cao (`2022-2023` và `2025-2026`)
 
 ```{r}
-#| label: tbl-sum-upper-p
-#| tbl-cap: "Bảng xếp hạng tổng hợp hiệu suất phát hiện tiến cứu gộp 260 tuần (2021-2026) so với Kỳ vọng trên Robust STL."
-
-render_pooled_ranking("upper")
-```
-
-```{r}
-#| label: fig-sum-upper-p
-#| fig-cap: "Tổng hợp các chỉ số phân loại (gộp 260 tuần) và tính kịp thời trên hai năm dịch của các thuật toán theo 3 nhóm so với kỳ vọng trên Robust STL."
-#| fig-width: 13.5
-#| fig-height: 11.2
-
-plot_comprehensive_pooled("upper")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: fig-sum-upper-epi
-#| fig-cap: "Tổng hợp các chỉ số phân loại, độ trễ (Trễ) và thời gian báo trước đỉnh (T.đỉnh) trên hai năm dịch bất thường cao so với kỳ vọng trên Robust STL."
+#| label: fig-sum-epi
+#| fig-cap: "Tổng hợp các chỉ số phân loại, độ trễ phát hiện (Trễ) và thời gian báo trước đỉnh (T.đỉnh) trên hai năm dịch bất thường cao so với ngưỡng chuẩn Robust STL (Upper)."
 #| fig-width: 13.5
 #| fig-height: 11.5
 
-plot_comprehensive_epi_years("upper")
+plot_comprehensive_epi_years()
 ```
 
+## Kiểm định tỷ lệ dương tính giả trên các năm không có dịch (`2021-2022`, `2023-2024`, `2024-2025`)
+
 ```{r}
-#| label: fig-sum-upper-nonepi
-#| fig-cap: "Kiểm định độ đặc hiệu (Sp), tỷ lệ báo động giả (FAR) và số tuần báo động giả (Tuần FP) trên ba năm không dịch so với kỳ vọng trên Robust STL."
+#| label: fig-sum-nonepi
+#| fig-cap: "Tổng hợp độ đặc hiệu (Sp), tỷ lệ dương tính giả (FPR) và số tuần dương tính giả (Tuần FP) trên ba năm không có dịch so với ngưỡng chuẩn Robust STL (Upper)."
 #| fig-width: 13.5
 #| fig-height: 11.5
 
-plot_comprehensive_nonepi_years("upper")
+plot_comprehensive_nonepi_years()
 ```
-
-:::
-
-#### Chuẩn Kỳ vọng thô (Raw)
-
-::: {.panel-tabset group="eval-tier"}
-
-##### Cách 1: Gộp 260 tuần
-
-```{r}
-#| label: tbl-sum-raw-p
-#| tbl-cap: "Bảng xếp hạng tổng hợp hiệu suất phát hiện tiến cứu gộp 260 tuần (2021-2026) so với Kỳ vọng thô Robust STL."
-
-render_pooled_ranking("raw")
-```
-
-```{r}
-#| label: fig-sum-raw-p
-#| fig-cap: "Tổng hợp các chỉ số phân loại (gộp 260 tuần) và tính kịp thời trên hai năm dịch của các thuật toán theo 3 nhóm so với kỳ vọng thô Robust STL."
-#| fig-width: 13.5
-#| fig-height: 11.2
-
-plot_comprehensive_pooled("raw")
-```
-
-##### Cách 2: Chi tiết từng năm
-
-```{r}
-#| label: fig-sum-raw-epi
-#| fig-cap: "Tổng hợp các chỉ số phân loại, độ trễ (Trễ) và thời gian báo trước đỉnh (T.đỉnh) trên hai năm dịch bất thường cao so với kỳ vọng thô Robust STL."
-#| fig-width: 13.5
-#| fig-height: 11.5
-
-plot_comprehensive_epi_years("raw")
-```
-
-```{r}
-#| label: fig-sum-raw-nonepi
-#| fig-cap: "Kiểm định độ đặc hiệu (Sp), tỷ lệ báo động giả (FAR) và số tuần báo động giả (Tuần FP) trên ba năm không dịch so với kỳ vọng thô Robust STL."
-#| fig-width: 13.5
-#| fig-height: 11.5
-
-plot_comprehensive_nonepi_years("raw")
-```
-
-:::
-
-::::
-
-# Kiểm định thực nghiệm khung phân tầng 5 mức độ nguy cơ
-
-Từ kết quả đánh giá tiến cứu, không có thuật toán đơn lẻ nào đồng thời đạt độ nhạy cao trong suốt mùa dịch, phát hiện sớm ở chân sóng và giữ tỷ lệ báo động giả bằng 0 trên các năm không dịch. Nhóm `Current only` (`EARS C3`, `Bayes1`) phản ứng nhanh khi số ca mới tăng tốc nhưng kích hoạt báo động giả bền vững ở cả 3/3 năm không dịch khi số ca hồi phục từ đáy mùa khô hoặc hậu giãn cách; nhóm `Historical + Current` (`Bayes2`) giữ tín hiệu ổn định hơn nhưng chịu ảnh hưởng lớn nếu năm bình thường liền trước có nền quá thấp (`2023-2024`); trong khi nhóm `Historical only` (`Farrington Flexible`, `CDC`, `RKI3`, `Serfling`) kiểm soát báo động giả rất tốt nhưng phát hiện muộn hơn ở đầu sóng và dễ nhạy cảm với biến động cỡ mẫu hoặc lệch pha mùa vụ.
-
-Khung phân tầng **5 mức độ nguy cơ** kết hợp ba nhóm thuật toán nòng cốt cùng đường cơ sở lưu hành ngoài mẫu $B_w = \widehat{\text{Expected}}_{k,w}$ (loại bỏ các thuật toán hiệu suất thấp như `EARS C1`, `RKI1`, `RKI2` và `CUSUM` nền hằng số) được quy định theo thứ tự ưu tiên từ Mức 5 xuống Mức 1 như sau:
-
-* **Nhóm 1 (`Current only`):** `EARS C3` và `Bayes1` (giám sát gia tốc ngắn hạn).
-* **Nhóm 2 (`Historical + Current`):** `Bayes2` (giám sát chuyển tiếp).
-* **Nhóm 3 (`Historical only`):** `Farrington Flexible`, `CDC` và `RKI3` (giám sát quy mô vượt mức lưu hành).
-
-| Mức độ nguy cơ | Tiêu chí phân loại trực tuyến tại tuần $t$ (ưu tiên từ Mức 5 xuống Mức 1) | Ý nghĩa dịch tễ và định hướng đáp ứng |
-|:---|:---|:---|
-| **Mức 5: Rất cao** | Nhóm 3 đạt đồng thuận vượt ngưỡng bền vững ($\ge 2/3$ thuật toán liên tiếp $\ge 3$ tuần) **và** Nhóm 2 (`Bayes2`) cảnh báo, **kèm theo** Nhóm 1 đang cảnh báo hoặc cả 3/3 thuật toán Nhóm 3 vượt ngưỡng liên tiếp $\ge 3$ tuần. | Dịch bùng phát mạnh trên đà tăng tốc hoặc duy trì ở đỉnh cực đại. Triển khai đáp ứng khẩn cấp diện rộng. |
-| **Mức 4: Cao** | Nhóm 3 đạt đồng thuận vượt ngưỡng bền vững ($\ge 2/3$ thuật toán liên tiếp $\ge 3$ tuần), **hoặc** Nhóm 2 cảnh báo bền vững ($\ge 3$ tuần) đồng thời có ít nhất 1 thuật toán Nhóm 3 cảnh báo bền vững ($\ge 3$ tuần). | Xác nhận quy mô dịch vượt ngưỡng lưu hành nhiều năm; duy trì các biện pháp kiểm soát dịch cho đến khi hạ nhiệt. |
-| **Mức 3: Trung bình** | Số ca vượt đường cơ sở lưu hành ($Y_t > B_w$) **đồng thời** có tín hiệu từ Nhóm 1 (cả 2 thuật toán cùng báo hoặc 1 thuật toán bền vững $\ge 3$ tuần), hoặc Nhóm 2 bền vững ($\ge 3$ tuần), hoặc ít nhất 1 thuật toán Nhóm 3 bền vững ($\ge 3$ tuần) / $\ge 2/3$ Nhóm 3 vượt ngưỡng đơn lẻ. | Số ca vượt mức lưu hành trung bình và bắt đầu tăng tốc bất thường. Kích hoạt cảnh báo sớm, giám sát véc-tơ và xử lý ổ dịch trọng điểm. |
-| **Mức 2: Thấp** | Chưa đạt Mức 3, khi $Y_t > B_w$ hoặc có tín hiệu đơn lẻ từ các thuật toán (kể cả tín hiệu tăng tốc ngắn hạn khi $Y_t$ vẫn nằm dưới mức lưu hành $B_w$). | Dao động thông thường hoặc nhịp hồi phục ca từ đáy mùa khô dưới mức lưu hành. Tiếp tục theo dõi sát số liệu tuần. |
-| **Mức 1: Rất thấp** | $Y_t \le B_w$ và không có thuật toán nào trong cả ba nhóm phát tín hiệu vượt ngưỡng. | Tình hình dịch tễ ổn định dưới mức lưu hành trung bình. Duy trì giám sát thường quy. |
-
-```{r}
-#| label: tbl-risk-5level
-#| tbl-cap: "Phân bố số tuần theo 5 mức độ nguy cơ của khung kết hợp đa thuật toán trên 5 năm kiểm định tiến cứu (2021-2026)."
-
-risk_dist_summary %>%
-  gt() %>%
-  cols_label(
-    Epi_Year = "Chu kỳ",
-    Year_Status = "Phân loại STL"
-  ) %>%
-  cols_align(align = "center", columns = -c(Epi_Year, Year_Status)) %>%
-  tab_style(
-    style = list(cell_fill(color = "#FEE2E2"), cell_text(color = "#991B1B", weight = "bold")),
-    locations = cells_body(columns = Year_Status, rows = Year_Status == "Bất thường (Cao)")
-  ) %>%
-  tab_style(
-    style = list(cell_fill(color = "#FEF3C7"), cell_text(color = "#92400E", weight = "bold")),
-    locations = cells_body(columns = Year_Status, rows = Year_Status == "Bất thường (Thấp)")
-  ) %>%
-  tab_options(table.font.size = px(13))
-```
-
-```{r}
-#| label: fig-risk-5level
-#| fig-cap: "Diễn tiến 5 mức độ nguy cơ hàng tuần của khung cảnh báo kết hợp trên 5 chu kỳ kiểm định tiến cứu (2021-2026)."
-#| fig-width: 13.5
-#| fig-height: 7.2
-
-risk_colors <- c(
-  "Mức 1: Rất thấp"   = "#DCFCE7",
-  "Mức 2: Thấp"       = "#E0F2FE",
-  "Mức 3: Trung bình" = "#FEF08A",
-  "Mức 4: Cao"        = "#FDBA74",
-  "Mức 5: Rất cao"    = "#FCA5A5"
-)
-
-ggplot(risk_weekly_df, aes(x = Epi_Week)) +
-  geom_rect(
-    aes(xmin = Epi_Week - 0.5, xmax = Epi_Week + 0.5, ymin = -Inf, ymax = Inf, fill = Risk_Level),
-    alpha = 0.72
-  ) +
-  geom_col(aes(y = Cases), fill = "#334155", width = 0.72, alpha = 0.78) +
-  geom_line(aes(y = Expected, linetype = "Đường cơ sở lưu hành (Bw)"), color = "#0F172A", linewidth = 0.85) +
-  geom_line(aes(y = Gold_Thr_Upper, linetype = "Kỳ vọng trên Robust STL"), color = "#1D4ED8", linewidth = 0.9) +
-  facet_wrap(~ Year_Label, ncol = 3, scales = "free_y") +
-  scale_fill_manual(name = "Mức nguy cơ", values = risk_colors, drop = FALSE) +
-  scale_linetype_manual(
-    name = NULL,
-    values = c("Đường cơ sở lưu hành (Bw)" = "dotted", "Kỳ vọng trên Robust STL" = "dashed")
-  ) +
-  scale_x_continuous(breaks = seq(0, 52, by = 10)) +
-  labs(x = "Tuần dịch tễ (1 = Tuần 16)", y = "Số ca mắc") +
-  theme_eval_report() +
-  guides(fill = guide_legend(nrow = 2, byrow = TRUE), linetype = guide_legend(nrow = 2))
-```
-
-Kết quả kiểm định thực nghiệm tại @tbl-risk-5level và @fig-risk-5level cho thấy việc kết hợp điều kiện $Y_t > B_w$ cho Mức 3 và tiêu chí đồng thuận bền vững của Nhóm 3 cho Mức 4–5 giúp loại bỏ hoàn toàn báo động dịch giả ở mức Cao và Rất cao trên cả ba năm không dịch (`2021-2022`, `2023-2024`, `2024-2025`), đồng thời chỉ kích hoạt sớm Mức 3 vào những tuần cuối chu kỳ `2021-2022` khi đợt dịch lớn `2022-2023` thực sự bắt đầu khởi phát. Trên cả hai chu kỳ dịch lớn (`2022-2023` và `2025-2026`), hệ thống chuyển tầng mượt từ Mức 3 sang Mức 4 và giữ ổn định Mức 5 xuyên suốt vùng đỉnh.
-
-# Bàn luận
-
-## Giá trị của thiết kế cuốn chiếu ngoài mẫu đối với cả chuẩn STL và hệ thống cảnh báo
-
-Chuyển đổi toàn bộ quy trình từ đánh giá hồi cứu sang thiết kế **cuốn chiếu ngoài mẫu (*expanding walk-forward*)** giải quyết đồng thời hai vấn đề phương pháp luận quan trọng. Thứ nhất, việc ước lượng đường kỳ vọng Robust STL cho năm kiểm định $k$ hoàn toàn từ dữ liệu quá khứ $1 \dots (k-1)$ ngăn chặn rò rỉ dữ liệu tương lai và loại bỏ hiện tượng tự kéo lệch xu hướng ở biên phải — vốn từng khiến đợt dịch lớn `2025-2026` (74,669 ca) bị gán nhầm nhãn bất thường thấp khi phân rã cùng lúc 10 năm. Thứ hai, mở rộng đánh giá tiến cứu sang đầy đủ cả năm bất thường thấp (`2021-2022`) và năm bình thường (`2023-2024`, `2024-2025`) cho phép đo lường trực tiếp độ đặc hiệu thực tế và tỷ lệ báo động giả (`FAR`) thay vì chỉ quan sát các tuần đầu và cuối của năm có dịch.
-
-## Đánh giá lại vai trò của CDC và nhóm thuật toán thuần lịch sử trong giám sát tiến cứu
-
-Kết quả tiến cứu làm rõ giả thuyết thận trọng đối với thuật toán `CDC`. Khi số năm bình thường quá khứ chỉ có 3 năm ở giai đoạn đầu (`2021-2022` đến `2023-2024`), độ lệch chuẩn tính rời từng tuần ($w = 0, n = 3$) của `CDC` dễ biến động cục bộ, khiến $Se$ và $F1$ của `CDC` giảm xuống thấp hơn các phương pháp có cơ chế làm mượt theo thời gian như `Serfling` và `RKI3`. Bên cạnh đó, trong thực tế giám sát tiến cứu, `CDC` vẫn tồn tại các giới hạn cố hữu: thiếu cửa sổ đối xứng nên nhạy cảm khi mùa mưa hoặc chu kỳ Sốt xuất huyết dịch pha 3–4 tuần; không có tham số xu hướng dài hạn; giả định phân phối chuẩn không phù hợp khi triển khai xuống quy mô phường/xã có số ca thấp; và rất dễ bị làm lệch ngưỡng nếu rổ năm lịch sử chưa được lọc sạch năm dịch ngoại lai. Các mô hình hồi quy đếm có cửa sổ đối xứng và hạ trọng số ngoại lai như `Farrington Flexible` cùng `RKI3` là lớp kiểm chứng chéo cần thiết để giảm sự phụ thuộc vào một quy tắc đơn giản như `CDC`.
-
-## Phân hóa cơ chế giữa nhóm thuần năm hiện tại và nhóm kết hợp
-
-Kiểm định trên 3 năm không dịch cho thấy rất rõ cái giá của khả năng phát hiện sớm ở nhóm `Current only` (`Bayes1`, `RKI1`, `EARS C2/C3`). Do chỉ so sánh với cửa sổ trượt 6–9 tuần gần nhất mà không đối chiếu với mức lưu hành nhiều năm, cả bốn thuật toán này đều tạo ra các chuỗi báo động giả bền vững ($\ge 3$ tuần liên tiếp) trên cả 3/3 năm không dịch — kể cả trong năm thấp điểm `2021-2022` khi số ca chỉ mới hồi phục nhẹ từ đáy giãn cách COVID-19. Đồng thời, trên 2 năm dịch lớn, hiệu ứng che lấp dịch (*masking effect*) vẫn kéo độ nhạy toàn mùa của nhóm này xuống dưới `0.45`. Do đó, tín hiệu từ nhóm `Current only` chỉ phù hợp làm chỉ báo gia tốc sớm khi số ca đã vượt mức cơ sở lưu hành $B_w$, không thể sử dụng độc lập để phát lệnh cảnh báo dịch.
-
-Ở nhóm `Historical + Current`, `Bayes2` ($b = 1$) phát hiện sớm và duy trì độ nhạy cao trong năm dịch nhưng nhạy cảm mạnh với mặt bằng số ca của đúng 1 năm bình thường liền trước (như `2023-2024` thấp dẫn đến báo động rộng trong `2024-2025`), còn `RKI2` tiếp tục gặp hiện tượng phình độ lệch chuẩn khi pha trộn tuần dịch với tuần nền thấp. Điểm đáng chú ý là trong nhánh `CUSUM`, cấu hình `CUSUM Negative Binomial` ở mức $(k = 1.50, h = 4.00)$ và $(k = 2.00, h = 5.00)$ kiểm soát rất tốt báo động giả trên 3 năm không dịch, củng cố vai trò của việc mô hình hóa phân tán quá mức; tuy nhiên, để khắc phục tình trạng ngưỡng tụt về 0 sau đỉnh dịch, hướng phát triển tiếp theo của nhánh này cần tích hợp kỳ vọng mùa vụ (`m = "glm"`) kèm quy tắc đặt lại (`reset = TRUE`).
-
-## Khả năng ứng dụng của khung phân tầng 5 mức độ nguy cơ
-
-Kết quả kiểm chứng thực nghiệm trên 260 tuần tiến cứu xác nhận rằng mô hình kết hợp đa thuật toán phân tầng 5 mức độ nguy cơ khắc phục được nhược điểm của từng phương pháp đơn lẻ. Việc đặt đường cơ sở lưu hành $B_w$ làm ranh giới cho Mức 3 giúp chặn đứng phần lớn các tín hiệu tăng tốc giả từ nhóm `Current only` và `Bayes2` khi số ca còn nằm dưới mức nền trung bình, trong khi yêu cầu đồng thuận bền vững của nhóm `Historical only` bảo đảm Mức 4 và Mức 5 chỉ kích hoạt trong các đợt dịch thực sự. Quy trình cuốn chiếu hai bước — cuối mỗi chu kỳ (Tuần 15 hàng năm) chạy Robust STL ngoài mẫu để cập nhật danh sách năm bình thường cho chu kỳ kế tiếp, kết hợp vận hành khung cảnh báo 5 mức hàng tuần — có thể trực tiếp mở rộng sang giám sát thực tế cho chu kỳ `2026-2027` và áp dụng tương tự cho các bệnh truyền nhiễm lưu hành theo mùa khác như Tay chân miệng.
