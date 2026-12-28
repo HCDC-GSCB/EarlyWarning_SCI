@@ -1,0 +1,137 @@
+/*-- scss:defaults --*/
+// ============================================================
+//  Phần thêm cho intensity.qmd: màu của các mức cường độ và
+//  những nét chỉ có trong các hình của trang này. Khung hình,
+//  nút bấm, danh sách bước và màu chung lấy từ theme.scss.
+//
+//  Trong YAML: theme: [cosmo, assets/theme.scss, assets/intensity.scss]
+// ============================================================
+
+// năm mức, từ nền đến rất cao: cùng một sắc cam đỏ, càng cao càng đậm
+$lv0: #eef3f9;
+$lv1: #fbe4d5;
+$lv2: #f5bd9c;
+$lv3: #e27d5c;
+$lv4: #a9303c;
+
+/*-- scss:rules --*/
+
+.int-fig {
+  --lv0: #{$lv0};
+  --lv1: #{$lv1};
+  --lv2: #{$lv2};
+  --lv3: #{$lv3};
+  --lv4: #{$lv4};
+  --epi: #{$c-i-ink};
+}
+.int-fig .btns button { flex: 0 1 auto; padding-inline: 1.1rem; }
+.int-fig .st .out { color: var(--ink2); }
+.int-fig .st-in .k-pre { color: var(--tealInk); font-weight: 600; }
+.int-fig .st-in .k-epi { color: var(--epi); font-weight: 600; }
+
+// ---- Dải màu của năm mức, và phần diện tích tương ứng dưới đường cong ----
+@for $i from 0 through 4 {
+  .int-fig .lv#{$i} { fill: var(--lv#{$i}); }
+  .int-fig .lg i.lv#{$i} { background: var(--lv#{$i}); }
+}
+.int-fig .tail { fill: #fff; }
+.int-fig .plain { fill: #{rgba($ink-3, .13)}; }
+
+// ---- Số ca của các mùa trước ----
+.int-fig .ser { fill: #{lighten(#aab8cc, 6%)}; }
+.int-fig .ser.epi { fill: #{mix($c-i-line, #fff, 62%)}; }
+.int-fig .ser.up { fill: var(--teal); }
+.int-fig .ser.one { fill: #{mix($c-aux-line, #fff, 48%)}; }
+.int-fig .span { fill: #{rgba($c-i-line, .09)}; }
+.int-fig .span.win { fill: #{rgba($cobalt, .1)}; stroke: #{rgba($cobalt, .45)}; stroke-width: 1; }
+.int-fig .span.run { fill: #{rgba($c-aux-line, .12)}; }
+.int-fig .past { fill: none; stroke: #{mix($c-aux-line, #8b9bb0, 45%)}; stroke-width: 1.15; stroke-linejoin: round; }
+.int-fig .avg0 { fill: none; stroke: var(--ink2); stroke-width: 1.7; stroke-dasharray: 5 3.5; stroke-linejoin: round; }
+.int-fig .avg { fill: none; stroke: var(--tealInk); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
+.int-fig .avgdot { fill: var(--tealInk); stroke: #fff; stroke-width: 1.6; }
+
+// ---- Những giá trị được chọn, phân phối và ngưỡng ----
+.int-fig .dt { stroke: #fff; stroke-width: .8; }
+.int-fig .dt.pre { fill: var(--teal); }
+.int-fig .dt.mean { fill: var(--tealInk); stroke-width: 1.4; }
+.int-fig .dt.epi { fill: var(--epi); }
+.int-fig .hist { fill: #{rgba($ink-3, .22)}; }
+.int-fig .hist.lo { fill: #{mix($c-aux-line, #fff, 34%)}; }
+.int-fig .mkl { stroke: var(--head); stroke-width: 1.3; }
+.int-fig .mk.off .mkl { stroke: var(--muted); stroke-dasharray: 3 3; }
+.int-fig .mk.off .lab { fill: var(--muted); font-weight: 500; }
+.int-fig .lab.q { fill: var(--muted); }
+.int-fig .lab.x { fill: var(--ink2); }
+.int-fig .sdl { stroke: var(--cobalt); stroke-width: 1.5; }
+.int-fig .sdh { fill: none; stroke: var(--cobalt); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+// ---- Mùa đang xét ----
+.int-fig .frame { fill: #fafcff; stroke: var(--rule); stroke-width: 1; }
+.int-fig .ghost { fill: none; stroke: var(--inactive); stroke-width: 1.3; stroke-linejoin: round; }
+.int-fig .now { fill: none; stroke: var(--ink); stroke-width: 1.9; stroke-linejoin: round; stroke-linecap: round; }
+.int-fig .under { stroke-width: 4.2; stroke-opacity: .85; }
+.int-fig .nowdot { fill: var(--ink); stroke: #fff; stroke-width: 1.6; }
+.int-fig .when { stroke: var(--cobalt); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.int-fig .lab.nm0, .int-fig .lab.in0 { fill: var(--muted); }
+.int-fig .lab.in1, .int-fig .lab.in2, .int-fig .lab.in3 { fill: var(--ink); }
+.int-fig .lab.nm4 { fill: var(--lv4); }
+.int-fig .lab.nm3 { fill: #{darken($lv3, 14%)}; }
+.int-fig .lab.nm2 { fill: #{darken($lv2, 36%)}; }
+.int-fig .lab.nm1 { fill: #{darken($lv1, 48%)}; }
+.int-fig .lab.sm { font-size: 10.5px; }
+.int-fig .lab.in4 { fill: #fff; }
+
+// ---- Hình phụ ở bước 1 của MEM và AEDSEO ----
+.int-fig .mapc, .int-fig .fitc { fill: none; stroke: var(--cobalt); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.int-fig .rest { fill: none; stroke: var(--rule2); stroke-width: 2; stroke-dasharray: 3 4; }
+.int-fig .inc { fill: #{mix($c-i-line, #fff, 62%)}; }
+.int-fig .inc.off { fill: var(--inactive); }
+.int-fig .delta { stroke: var(--head); stroke-width: 1.3; stroke-dasharray: 5 3.5; }
+.int-fig .zero { stroke: var(--ink2); stroke-width: 1.2; }
+.int-fig .ci { stroke: var(--inactive); stroke-width: 3.4; stroke-linecap: round; }
+.int-fig .cidot { fill: var(--muted); stroke: #fff; stroke-width: 1.5; }
+.int-fig .ci.up { stroke: #{mix($c-aux-line, #fff, 60%)}; }
+.int-fig .cidot.up { fill: var(--tealInk); }
+
+// ---- Danh sách bài báo và bảng so sánh ----
+.one-figure #quarto-document-content > section > ul { max-width: 57rem; }
+.one-figure #quarto-document-content > section > table.table { margin-bottom: 1.5rem; }
+
+@media (min-width: 900px) {
+  .int-fig .side { min-height: 0; }
+}
+@media (max-width: 899px) {
+  .one-figure #quarto-document-content > section > table.table { display: block; overflow-x: auto; }
+  .one-figure #quarto-document-content > section > table.table td, .one-figure #quarto-document-content > section > table.table th { min-width: 8.6rem; }
+}
+@media (max-width: 899px) {
+  .int-fig .algo { grid-template-columns: repeat(var(--n), 1fr); }
+  .int-fig .btns button { flex: 1 1 0; }
+}
+
+// ---- Hình so sánh bốn phương pháp ----
+.int-cmp .go { min-width: 11rem; }
+.int-cmp .ctl .wk .v { min-width: 4.4rem; }
+.int-cmp .lg { margin: .35rem 0 0; }
+.int-cmp .lg i { box-shadow: inset 0 0 0 1px rgba(20, 38, 59, .1); }
+.int-cmp .lg i.none { background: repeating-linear-gradient(135deg, #fff 0 2px, #{$border-strong} 2px 4px); }
+.int-cmp .grid { stroke: rgba(20, 38, 59, .16); }
+.int-cmp .lab.md { font-size: 11.5px; }
+.int-cmp .val { font-size: 10.5px; font-weight: 500; fill: var(--ink); font-variant-numeric: tabular-nums; }
+.int-cmp .val.on4 { fill: #fff; }
+.int-cmp .cell { stroke: rgba(20, 38, 59, .08); stroke-width: 1; }
+.int-cmp .chip { stroke: rgba(20, 38, 59, .12); stroke-width: 1; }
+.int-cmp .cs { stroke-width: 1; stroke-linejoin: round; }
+.int-cmp .cs.past { fill: #{mix(#aab8cc, #fff, 70%)}; stroke: #{mix(#8b9bb0, #fff, 88%)}; }
+.int-cmp .cs.over { fill: #{mix($ink-3, #aab8cc, 72%)}; stroke: #{$ink-3}; }
+.int-cmp .cs.on { fill: var(--cobalt); stroke: var(--cobalt); }
+.int-cmp .cs.next { fill: #{mix(#aab8cc, #fff, 24%)}; stroke: #{mix(#aab8cc, #fff, 34%)}; }
+.int-cmp .tab { fill: var(--cobalt); }
+.int-cmp .ax.intab { fill: #fff; font-weight: 600; }
+.int-cmp .ax.key { fill: var(--ink2); }
+.int-cmp .lvl { stroke: var(--cobalt); stroke-width: 1.3; stroke-dasharray: 5 3.5; }
+.int-cmp .ax.hi { fill: var(--ink2); font-weight: 600; }
+.int-cmp .use { fill: var(--teal); }
+.int-cmp .rail { stroke: var(--rule); stroke-width: 1; }
+.int-cmp .sel { fill: #{rgba($cobalt, .08)}; stroke: var(--cobalt); stroke-width: 1.4; }
+.int-cmp .ax.strong { fill: var(--ink2); font-weight: 600; }

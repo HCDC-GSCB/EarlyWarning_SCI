@@ -1,0 +1,286 @@
+---
+title: "Tính ngưỡng cường độ dịch bằng MEM, WHO-ACM, MSD và AEDSEO"
+lang: vi
+format:
+  html:
+    theme: [cosmo, assets/theme.scss, assets/intensity.scss]
+    css: assets/tokens.css
+    include-in-header: assets/head-fonts.html
+    embed-resources: true
+    page-layout: full
+    body-classes: one-figure
+    code-overflow: wrap
+    language:
+      copy-button-tooltip: "Sao chép"
+      copy-button-tooltip-success: "Đã sao chép"
+execute:
+  echo: false
+  warning: false
+  message: false
+editor:
+  markdown:
+    wrap: none
+---
+
+Ngưỡng cường độ (intensity threshold) cho biết số ca của một tuần, hoặc đỉnh của một mùa dịch, đang ở mức thấp, trung bình, cao hay rất cao so với các mùa trước. Trang này minh họa cách tính ngưỡng của bốn phương pháp MEM, WHO-ACM, MSD và AEDSEO, rồi so sánh kết quả của chúng trên cùng một chuỗi số liệu.
+
+Số liệu là số ca dengue mỗi tuần ở Puerto Rico từ năm 1986 đến năm 2024, giống như trong trang [cách tính ngưỡng cảnh báo](cdc-pr.html). Mỗi mùa bắt đầu từ tuần 17, lúc số ca thường thấp nhất trong năm, và kết thúc vào tuần 16 của năm sau. Trong bốn hình đầu tiên, mùa cần chia mức là mùa 2012/13, còn ngưỡng được tính từ các mùa trước đó.
+
+```{r}
+#| label: so-lieu
+#| echo: true
+#| code-fold: true
+#| code-summary: "Xem code R chuẩn bị số liệu"
+library(tidyverse)
+
+so_lieu <- read_csv("data/weekly_data_dengue_epidemic_alert_thresholds_1986_June2024.csv") |>
+  filter(!is.na(conf_cases)) |>
+  mutate(mua = if_else(week >= 17, year, year - 1),          # mùa 2012 là mùa 2012/13
+         tuan = if_else(week >= 17, week - 16, week + 36)) |>  # tuần thứ mấy của mùa
+  filter(mua %in% 1986:2023) |>
+  arrange(mua, tuan)
+
+# Số ca của từng mùa, mỗi mùa 52 tuần
+ca <- split(so_lieu$conf_cases, so_lieu$mua)
+muoi_mua_truoc <- function(nam) ca[as.character((nam - 10):(nam - 1))]
+```
+
+## MEM
+
+MEM (Moving Epidemic Method) được xây dựng để giám sát cúm ở châu Âu ([Vega và cộng sự, 2013](https://doi.org/10.1111/j.1750-2659.2012.00422.x), [2015](https://doi.org/10.1111/irv.12330)). Phương pháp này chia mỗi mùa thành ba giai đoạn: trước, trong và sau đợt dịch. Những tuần cao nhất trước đợt dịch được dùng để tính ngưỡng dịch, còn những tuần cao nhất trong đợt dịch được dùng để tính ba ngưỡng cường độ. Chương [MEM](https://drthinhong.com/epr/mem.html) trình bày kỹ hơn về phương pháp này.
+
+```{=html}
+<div id="viz-int-mem"></div>
+```
+
+Tham số δ quyết định đợt dịch dài hay ngắn nên ảnh hưởng nhiều đến ngưỡng dịch, nhưng hầu như không ảnh hưởng đến ba ngưỡng cường độ. Với số liệu này, giá trị mặc định 2,8% cho đợt dịch quá ngắn, nên nhiều tuần có số ca cao vẫn bị xếp vào giai đoạn trước đợt dịch và đẩy ngưỡng dịch lên đến 127 ca. Nếu đặt δ là 1,2% thì ngưỡng dịch chỉ còn 66 ca, còn ba ngưỡng cường độ gần như giữ nguyên (70, 312 và 606 ca), và mùa 2012/13 có đủ năm mức.
+
+CDC Hoa Kỳ cũng dùng MEM để đánh giá các mùa cúm, chỉ khác ở chỗ lấy phân vị 50%, 90% và 98% ([Biggerstaff và cộng sự, 2018](https://doi.org/10.1093/aje/kwx334)). Với ba phân vị này, ngưỡng cường độ của mùa 2012/13 là 87, 311 và 671 ca.
+
+```{r}
+#| label: nguong-mem
+#| echo: true
+#| results: hide
+#| code-fold: true
+#| code-summary: "Xem code R tính ngưỡng bằng MEM"
+library(mem)
+
+nguong_mem <- function(nam, ...) {
+  # Cột đầu tiên phải là số thứ tự tuần. Nếu thiếu cột này, memmodel() sẽ hiểu nhầm số ca
+  # của mùa 2002/03 là số thứ tự tuần, vì mọi tuần của mùa đó đều có từ 1 đến 53 ca.
+  mo_hinh <- memmodel(cbind(tuan = 1:52, as.data.frame(muoi_mua_truoc(nam))), ...)
+  c(mo_hinh$epidemic.thresholds[1], mo_hinh$intensity.thresholds)
+}
+
+nguong_mem(2012)                                           # 127, 67, 311 và 611 ca
+nguong_mem(2012, i.level.intensity = c(0.50, 0.90, 0.98))  # phân vị của CDC Hoa Kỳ
+nguong_mem(2012, i.param = 1.2)                            # tham số δ là 1,2%
+```
+
+MEM đã được dùng cho dengue ở Brazil:
+
+- [Gouveia và cộng sự (2025)](https://doi.org/10.1371/journal.pntd.0013175) tính ngưỡng dịch và ngưỡng cường độ cho 120 vùng y tế từ số liệu năm 2010 đến năm 2023, sau khi bỏ những mùa có đỉnh quá cao hoặc quá thấp.
+- [Mizzi và cộng sự (2021, bản thảo)](https://arxiv.org/abs/2112.12101) chỉ dùng ngưỡng dịch để xác định những tuần có dịch ở thành phố Rio de Janeiro. Ngưỡng này là 550 ca mỗi tuần.
+- [Carmo và cộng sự (2026, bản thảo)](https://doi.org/10.1590/SciELOPreprints.19119) thêm ngưỡng dịch của MEM vào kênh lưu hành (endemic channel) của thành phố Ribeirão Preto.
+- Hệ thống giám sát InfoDengue thường tính ngưỡng dịch bằng MEM, theo [bảng thuật ngữ](https://lac.tghn.org/recursos/infodengue-glossary) của hệ thống này.
+
+## WHO-ACM
+
+WHO-ACM (Average Curve Method) dời các mùa trước cho trùng đỉnh để vẽ đường cong trung bình, rồi tính ngưỡng cường độ từ đỉnh của các mùa. WHO hướng dẫn cách vẽ đường cong này trong [tài liệu về giám sát cúm năm 2013](https://www.who.int/publications/i/item/9789241506601), còn ba ngưỡng cường độ được hướng dẫn trong [khung đánh giá mức độ nặng của đại dịch cúm (PISA)](https://www.who.int/publications/i/item/9789240093881). Ở đây, ngưỡng được tính từ 10 mùa gần nhất như MEM, và tính trên thang log như trong bài AEDSEO.
+
+```{=html}
+<div id="viz-int-acm"></div>
+```
+
+::: {.ghi-chu}
+Một số nước làm trơn số ca bằng trung bình trượt 3 tuần trước khi tính, ví dụ [Morocco](https://doi.org/10.1186/s12889-020-09145-y) và [Bhutan](https://doi.org/10.1111/irv.70095). Nếu làm như vậy với mùa 2012/13, ba ngưỡng cường độ giảm còn 64, 324 và 660 ca, và đỉnh của mùa này vẫn ở mức cao. Trong tài liệu của WHO, mức cao nhất được gọi là mức đặc biệt cao (extraordinary).
+:::
+
+```{r}
+#| label: nguong-acm
+#| echo: true
+#| results: hide
+#| code-fold: true
+#| code-summary: "Xem code R tính ngưỡng bằng WHO-ACM"
+nguong_acm <- function(nam) {
+  dinh <- map_dbl(muoi_mua_truoc(nam), max)
+  c(median(unlist(muoi_mua_truoc(nam))),
+    exp(mean(log(dinh)) + qnorm(c(0.40, 0.90, 0.975)) * sd(log(dinh))))
+}
+
+nguong_acm(2012)   # 21,5; 77; 358 và 708 ca
+
+# Đường cong trung bình: tính số tuần so với đỉnh của từng mùa, rồi lấy trung bình trên thang log
+so_lieu |>
+  filter(mua %in% 2002:2011) |>
+  mutate(tuan_so_voi_dinh = tuan - which.max(conf_cases), .by = mua) |>
+  summarise(trung_binh = exp(mean(log(conf_cases))), .by = tuan_so_voi_dinh) |>
+  arrange(tuan_so_voi_dinh)
+```
+
+WHO-ACM đã được dùng cho dengue ở TP.HCM. [Trần Thị Ái Huyên và cộng sự (2026)](https://vjpm.vn/index.php/vjpm/article/view/3422) dùng số liệu của 10 mùa từ năm 2016 đến năm 2026 và chia thành năm mức. Nhóm tác giả bỏ ba mùa cao nhất và hai mùa thấp nhất, chỉ tính ngưỡng từ 5 mùa còn lại. Ba hệ số nhân với độ lệch chuẩn trong bài là 0,525; 1,645 và 2,241 (khoảng tin cậy hai phía), lớn hơn các hệ số dùng ở đây là −0,253; 1,282 và 1,960 (một phía). Vì vậy, nếu tính trên cùng số liệu thì dùng hệ số của bài sẽ cho ngưỡng cao hơn.
+
+## MSD
+
+MSD (mean standard deviation) được xây dựng ở Anh cho COVID-19, vì bệnh này chưa có đủ số liệu nhiều mùa và cũng không có mùa rõ rệt để dùng MEM ([Sinnathamby và cộng sự, 2024](https://doi.org/10.2807/1560-7917.ES.2024.29.45.2400696)). Phương pháp này chỉ cần số liệu của mùa liền trước và không phải tìm đợt dịch.
+
+```{=html}
+<div id="viz-int-msd"></div>
+```
+
+```{r}
+#| label: nguong-msd
+#| echo: true
+#| results: hide
+#| code-fold: true
+#| code-summary: "Xem code R tính ngưỡng bằng MSD"
+nguong_msd <- function(nam) {
+  mua_truoc <- ca[[as.character(nam - 1)]]
+  mean(mua_truoc) + c(0, 1, 3, 5) * sd(mua_truoc)
+}
+
+nguong_msd(2012)   # 30, 53, 99 và 144 ca
+```
+
+Chưa tìm thấy bài nào dùng MSD cho dengue. Cách lấy trung bình cộng với 2 lần độ lệch chuẩn vốn rất phổ biến trong cảnh báo dengue ([Brady và cộng sự, 2015](https://doi.org/10.1016/j.epidem.2015.03.002)) là một phương pháp khác. Cách đó tính ngưỡng riêng cho từng tuần hoặc từng tháng từ số liệu của nhiều năm, còn MSD gộp cả 52 tuần của một mùa nên chỉ có một bộ ngưỡng cho cả năm.
+
+## AEDSEO
+
+AEDSEO (Automated and Early Detection of Seasonal Epidemic Onset and Burden Levels) được xây dựng ở Đan Mạch cho các bệnh hô hấp ([Otero và cộng sự, 2026](https://doi.org/10.2807/1560-7917.ES.2026.31.30.2500896)). Theo nhóm tác giả, ba phương pháp trên phù hợp để đánh giá mùa dịch sau khi đã kết thúc hơn là để theo dõi trong mùa. Vì vậy, AEDSEO chia các mức đều nhau trên thang log để theo dõi từng tuần, và xác định thêm thời điểm mùa dịch bắt đầu.
+
+```{=html}
+<div id="viz-int-aedseo"></div>
+```
+
+::: {.ghi-chu}
+Trong bài gốc, mức nền được gọi là mức rất thấp (very low). Nếu cả ba mùa gần nhất đều không có chuỗi tuần tăng nào dài từ 3 tuần trở lên trước đỉnh thì AEDSEO không tính được ngưỡng. Ở Puerto Rico, điều này xảy ra với hai mùa 2019/20 và 2020/21, sau nhiều năm rất ít ca.
+:::
+
+```{r}
+#| label: nguong-aedseo
+#| echo: true
+#| results: hide
+#| code-fold: true
+#| code-summary: "Xem code R tính ngưỡng bằng AEDSEO"
+library(aedseo)
+
+# Gói aedseo chia mùa theo tuần ISO nên cần ngày thứ Hai của từng tuần. Hàm to_time_series()
+# tự thêm tuần 53 vào những năm có 53 tuần ISO, nhưng số liệu không có tuần này nên phải bỏ đi.
+thu_hai <- floor_date(make_date(so_lieu$year, 1, 4), "week", week_start = 1) +
+  weeks(so_lieu$week - 1)
+chuoi <- to_time_series(cases = so_lieu$conf_cases, time = thu_hai, time_interval = "weeks") |>
+  filter(!is.na(cases))
+
+aedseo_mua <- function(nam) {
+  # Ngưỡng của bệnh chỉ dùng 3 mùa gần nhất, nên chỉ cần đưa vào vài mùa cuối để chạy nhanh hơn
+  nguong_benh <- estimate_disease_threshold(chuoi[so_lieu$mua %in% (nam - 4):nam, ],
+                                            season_start = 17, season_end = 16)$disease_threshold
+  if (is.na(nguong_benh)) return(list(nguong = rep(NA_real_, 4), tham_so = c(NA, NA), bat_dau = NA))
+  # Bốn ngưỡng và tuần bắt đầu mùa dịch, tính từ tất cả các mùa trước
+  kq <- combined_seasonal_output(chuoi[so_lieu$mua <= nam, ], disease_threshold = nguong_benh,
+                                 season_start = 17, season_end = 16)
+  list(nguong = unname(kq$burden_output$values),
+       tham_so = kq$burden_output$optim$par,
+       bat_dau = which(kq$onset_output$seasonal_onset)[1])
+}
+
+aedseo_mua(2012)   # 27, 79, 231 và 673 ca; bắt đầu từ tuần thứ 6 của mùa (tuần 22)
+```
+
+Chưa tìm thấy bài nào dùng AEDSEO cho dengue. Bài gốc đánh giá phương pháp này trên số liệu cúm, RSV và các hội chứng hô hấp của 21 nước châu Âu.
+
+## So sánh bốn phương pháp
+
+|  | MEM | WHO-ACM | MSD | AEDSEO |
+|:----|:----|:----|:----|:-----|
+| Mùa được dùng | 10 mùa gần nhất | 10 mùa gần nhất | mùa liền trước | tất cả các mùa trước, mùa càng xa trọng số càng nhỏ |
+| Tuần được dùng | 3 tuần cao nhất trong đợt dịch của mỗi mùa | tuần đỉnh của mỗi mùa | cả 52 tuần | 3 tuần cao nhất của mỗi mùa |
+| Ngưỡng dưới cùng | phân vị 95% của các tuần cao nhất trước đợt dịch | trung vị của tất cả các tuần | trung bình | phân vị 25% của số ca lúc bắt đầu tăng |
+| Ba ngưỡng còn lại | phân vị 40%, 90% và 97,5% | phân vị 40%, 90% và 97,5% | trung bình cộng 1, 3 và 5 SD | phân vị 97,5%, hai ngưỡng ở giữa chia đều trên thang log |
+| Đã dùng cho dengue | có | có | chưa thấy | chưa thấy |
+
+: {tbl-colwidths="[16,21,21,17,25]"}
+
+Hình dưới đây được trình bày như Hình 2 và Hình 3 của bài AEDSEO, với cùng thiết lập cho từng phương pháp: MEM dùng tham số mặc định, WHO-ACM tính trên thang log, MSD tính như trong bài gốc, và AEDSEO dùng tất cả các mùa trước.
+
+Phần dưới của hình là số ca của cả 38 mùa, để so đỉnh của mùa đang xem với các mùa trước. Đường nét đứt nằm ở mức của đỉnh này, và phần tô đậm là những tuần trước đó có số ca cao hơn. Các cột xanh ngọc ở bên dưới cho biết mỗi phương pháp dùng những mùa nào để tính ngưỡng. Với AEDSEO, mùa nào không có tuần đạt ngưỡng của bệnh thì không được dùng, và riêng ngưỡng dưới cùng chỉ được tính từ 3 mùa gần nhất. Có thể xem mùa khác bằng cách kéo thanh trượt hoặc bấm vào mùa đó ở phần này.
+
+```{=html}
+<div id="viz-int-compare"></div>
+```
+
+MSD thay đổi nhiều nhất giữa các mùa, vì ngưỡng chỉ phụ thuộc vào mùa liền trước. Ngưỡng của mức rất cao là 1.052 ca ở mùa 2011/12 nhưng chỉ còn 6 ca ở mùa 2018/19, và từ mùa này sang mùa sau thường tăng hoặc giảm khoảng 3 lần (trung vị). Do đó, đỉnh 7 ca của mùa 2018/19 bị xếp vào mức rất cao, còn đỉnh 451 ca của mùa 2013/14, cao thứ hai trong 28 mùa, lại chỉ ở mức trung bình. Ba phương pháp còn lại dùng nhiều mùa nên ngưỡng ổn định hơn, từ mùa này sang mùa sau chỉ thay đổi khoảng 15% (trung vị).
+
+Với MEM, đỉnh của 20 trong 28 mùa không vượt ngưỡng dịch nên thuộc mức nền, và không mùa nào có mức thấp vì ngưỡng dịch luôn cao hơn ngưỡng 40%. Trong bài AEDSEO, số liệu của nước D cũng như vậy. Ở đây, nguyên nhân chủ yếu là giá trị mặc định của δ: nếu đặt δ là 1,2% thì chỉ còn 10 mùa thuộc mức nền.
+
+Với AEDSEO, các mức rộng bằng nhau trên thang log nên trong một mùa dịch, số ca đi qua lần lượt từng mức. Phương pháp này cũng báo sớm hơn MEM. Trong 8 mùa có số ca vượt ngưỡng dịch của MEM, AEDSEO đều xác định mùa dịch bắt đầu sớm hơn, từ 1 đến 15 tuần (trung vị 8 tuần). Với các bệnh hô hấp, bài AEDSEO cũng cho thấy phương pháp này báo sớm hơn MEM ở 45 trong 55 chuỗi số liệu.
+
+WHO-ACM cho kết quả gần với AEDSEO nhất. Trong 26 mùa mà AEDSEO tính được ngưỡng, hai phương pháp xếp đỉnh vào cùng một mức ở 12 mùa và chỉ lệch nhau một mức ở 14 mùa còn lại. Bài AEDSEO chỉ dùng WHO-ACM để chia mức. Phương pháp này cũng có thể xác định thời điểm mùa dịch bắt đầu, chẳng hạn ở [Morocco](https://doi.org/10.1186/s12889-020-09145-y) là tuần thứ ba liên tiếp vượt ngưỡng mùa dịch.
+
+Hình này chỉ cho thấy bốn phương pháp khác nhau như thế nào, không cho biết phương pháp nào đúng hơn, vì không có tiêu chuẩn vàng cho cường độ thật của từng mùa.
+
+```{r}
+#| label: ca-28-mua
+#| echo: true
+#| results: hide
+#| cache: true
+#| code-fold: true
+#| code-summary: "Xem code R tính ngưỡng cho 28 mùa"
+# Mùa 1996/97 là mùa đầu tiên có đủ 10 mùa trước đó.
+# AEDSEO chạy mất khoảng 2 phút nên kết quả được lưu lại (cache).
+cac_nam <- 1996:2023
+kq_mem <- map(cac_nam, nguong_mem)
+kq_acm <- map(cac_nam, nguong_acm)
+kq_msd <- map(cac_nam, nguong_msd)
+kq_aedseo <- map(cac_nam, aedseo_mua)
+
+# Mức của đỉnh trong từng mùa. Với MEM, ngưỡng 40% thấp hơn ngưỡng dịch thì không có mức thấp.
+cac_muc <- c("nền", "thấp", "trung bình", "cao", "rất cao")
+muc_cua_dinh <- function(nam, nguong) {
+  if (anyNA(nguong)) return(NA_character_)
+  cac_muc[1 + sum(max(ca[[as.character(nam)]]) > pmax(nguong, nguong[1]))]
+}
+so_sanh <- tibble(
+  mua = cac_nam,
+  AEDSEO = map2_chr(cac_nam, map(kq_aedseo, "nguong"), muc_cua_dinh),
+  MSD = map2_chr(cac_nam, kq_msd, muc_cua_dinh),
+  MEM = map2_chr(cac_nam, kq_mem, muc_cua_dinh),
+  `WHO-ACM` = map2_chr(cac_nam, kq_acm, muc_cua_dinh)
+)
+```
+
+```{r}
+#| label: so-lieu-cho-hinh
+#| output: asis
+# Ghi số ca và các ngưỡng vào trang để các file js/int-*.js dùng khi vẽ hình.
+chi_tiet_mem <- function(...) {
+  m <- memmodel(cbind(tuan = 1:52, as.data.frame(muoi_mua_truoc(2012))), ...)
+  list(bd = m$seasons.data["epidemic start", , 1], kt = m$seasons.data["epidemic end", , 1],
+       nguong = m$epidemic.thresholds[1], q = m$intensity.thresholds)
+}
+tang <- seasonal_onset(chuoi[so_lieu$mua %in% 2009:2012, ], season_start = 17, season_end = 16, only_current_season = FALSE)
+vi_du <- list(
+  nam = 2012,
+  mem = chi_tiet_mem(),
+  aed = list(par = kq_aedseo[[which(cac_nam == 2012)]]$tham_so,
+             he_so = c(rep(NA, 4), tang$growth_rate), duoi = c(rep(NA, 4), tang$lower_growth_rate),
+             tren = c(rep(NA, 4), tang$upper_growth_rate))
+)
+vuot_nguong_dich <- map2_dbl(cac_nam, kq_mem, \(nam, nguong) which(ca[[as.character(nam)]] > nguong[1])[1])
+hinh <- list(
+  y0 = 1986, ca = unname(ca), vd = vi_du,
+  ss = list(nam = cac_nam, mem = kq_mem, acm = kq_acm, msd = kq_msd, aed = map(kq_aedseo, "nguong"),
+            vuot = vuot_nguong_dich, bat_dau = map_dbl(kq_aedseo, "bat_dau"))
+)
+cat("```{=html}\n<script>const INTDATA = ", jsonlite::toJSON(hinh, auto_unbox = TRUE, na = "null", digits = I(7)), ";</script>\n```\n", sep = "")
+```
+
+Nguồn số liệu: Thayer và cộng sự (2025), [*BMJ Open* 15:e106182](https://doi.org/10.1136/bmjopen-2025-106182). Ngưỡng của MEM được tính bằng gói `mem` `r packageVersion("mem")`, ngưỡng của AEDSEO được tính bằng gói `aedseo` `r packageVersion("aedseo")`. Các bài về dengue được tìm trên PubMed và web đến ngày 28/12/2026.
+
+```{=html}
+<script src="js/d3.min.js"></script>
+<script src="js/int-core.js"></script>
+<script src="js/int-flow.js"></script>
+<script src="js/int-methods.js"></script>
+<script src="js/int-compare.js"></script>
+```
