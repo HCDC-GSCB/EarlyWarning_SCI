@@ -354,8 +354,8 @@ div.csl-entry { overflow-wrap: break-word; }
 .cdc-fig .ring { fill: #fff; stroke: var(--p75); stroke-width: 1.2; }
 
 // ============================================================
-//  Các hình nằm sau hình chính: số năm số liệu, dịch trái mùa và so sánh với phương pháp khác
-//  (js/cdc-years.js, js/cdc-season.js, js/cdc-methods.js)
+//  Các hình nằm sau hình chính: năm bất thường, số năm số liệu, dịch trái mùa và so sánh với phương pháp khác
+//  (js/cdc-keep.js, js/cdc-years.js, js/cdc-season.js, js/cdc-methods.js)
 //  Màu có cùng vai trò như ở hình chính. Màu đỏ là ngưỡng và những tuần có cảnh báo.
 // ============================================================
 .cdc-fig.sub { display: block; padding: 1.1rem 1.45rem 1rem; margin: 1rem 0 1.4rem; }
@@ -409,6 +409,24 @@ div.csl-entry { overflow-wrap: break-word; }
 .cdc-fig .sd0 { fill: #{rgba($c-aux-line, .13)}; }
 .cdc-fig .sd1 { fill: #{rgba($c-aux-line, .26)}; }
 .cdc-fig .lab.tgt { fill: var(--cobalt); }
+
+// năm cao, năm thấp và các năm còn lại (js/cdc-keep.js); nét đứt là khi bỏ năm cao và năm thấp
+.cdc-fig .hi { fill: var(--p75); }
+.cdc-fig .lo { fill: var(--cobalt); }
+.cdc-fig .mid { fill: var(--inactive); }
+.cdc-fig .lg i.hi { background: var(--p75); }
+.cdc-fig .lg i.lo { background: var(--cobalt); }
+.cdc-fig .lg i.sol { width: 20px; height: 0; border-top: 2px solid var(--ink2); border-radius: 0; background: none; }
+.cdc-fig .lg i.das { width: 20px; height: 0; border-top: 2px dashed var(--ink2); border-radius: 0; background: none; }
+.cdc-fig .tr { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: butt; }
+.cdc-fig .tr.m { stroke: var(--teal); }
+.cdc-fig .tr.q { stroke: var(--p75); }
+.cdc-fig .dash { stroke-dasharray: 5 3.5; }
+.cdc-fig .gap.m { fill: #{rgba($c-aux-line, .13)}; }
+.cdc-fig .gap.q { fill: #{rgba($c-i-line, .12)}; }
+.cdc-fig .pt.m { fill: var(--teal); }
+.cdc-fig .pt.q { fill: var(--p75); }
+.cdc-fig .fillA { fill: #{rgba($c-aux-line, .16)}; }
 .cdc-fig .ax.q75, .cdc-fig .ax .q75 { fill: var(--p75ink); font-weight: 600; }
 .cdc-fig .ax.zero { fill: var(--muted); opacity: .6; }
 
@@ -445,6 +463,7 @@ div.csl-entry { overflow-wrap: break-word; }
 @media (max-width: 379px) {
   .cdc-fig .btns button { font-size: .85rem; gap: .35rem; padding-inline: .3rem; }
   #viz-cdc-shift .pill { width: 100%; min-height: calc(2.8em + .64rem + 2px); }
+  #viz-cdc-keep .ctl .wk .k { display: none; }
 }
 @media (pointer: coarse) {
   .cdc-fig .btns button, .cdc-fig .go { min-height: 44px; }

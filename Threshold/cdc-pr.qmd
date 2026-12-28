@@ -76,6 +76,53 @@ df_thresh <- df_thresh |>
   mutate(q60.sm = lam_tron(q60), q75.sm = lam_tron(q75), q90.sm = lam_tron(q90))
 ```
 
+## Vì sao không loại các năm bất thường?
+
+Nhiều phương pháp bỏ những năm có số ca cao bất thường (năm cao) hoặc thấp bất thường (năm thấp) trước khi tính ngưỡng. Thayer và cộng sự giữ lại tất cả các năm, vì các đợt dịch trước đây là thông tin có ích, và vì phân phối nhị thức âm mô tả được số liệu chênh lệch nhiều như vậy. Khi giữ lại tất cả, năm cao và năm thấp bù trừ cho nhau một phần. Ví dụ, trong 15 năm từ 1986 đến 2000, số ca tuần 40 cao bất thường trong 2 năm và thấp bất thường trong 3 năm, nhưng trung bình của cả 15 năm (70 ca) vẫn khá gần với trung bình của 10 năm còn lại (64 ca).
+
+```{=html}
+<div id="viz-cdc-keep"></div>
+```
+
+Tuy nhiên, hai loại năm này không bù trừ hết cho nhau. Số ca không thể thấp hơn 0 nhưng có thể tăng lên gấp nhiều lần, nên năm cao kéo trung bình lên nhiều hơn năm thấp kéo xuống, như sau bốn năm dịch lớn 2007, 2010, 2012 và 2013. Cả hai loại năm cũng làm số ca phân tán rộng hơn, nên ngưỡng thay đổi nhiều hơn trung bình: tính đến năm 2000, ngưỡng là 96 ca nếu giữ tất cả các năm, và chỉ còn 71 ca nếu bỏ năm cao và năm thấp.
+
+Đây cũng là một lý do cần có nhiều năm số liệu. Trong 5 năm đầu tiên (1986 đến 1990), có 2 năm thấp mà chưa có năm cao nào để bù lại, nên trung bình chỉ là 40 ca. Càng có nhiều năm thì mỗi năm riêng lẻ càng ít ảnh hưởng, và trung bình tính được thường càng gần với trung bình thật của tất cả các năm, kể cả những năm có dịch. Trong thống kê, đây là luật số lớn (law of large numbers), với điều kiện số liệu các năm trước vẫn còn đại diện cho hiện tại.
+
+```{r}
+#| label: nam-bat-thuong
+#| echo: true
+#| results: hide
+#| code-fold: true
+#| code-summary: "Xem code R so sánh khi giữ và khi bỏ các năm bất thường"
+# Phân loại các năm theo số ca tuần 40: năm cao có số ca lớn hơn 2,5 lần trung vị,
+# năm thấp có số ca nhỏ hơn trung vị chia 2,5
+tuan_40 <- df |>
+  filter(week == 40, year <= 2023) |>
+  mutate(loai = case_when(
+    conf_cases > 2.5 * median(conf_cases) ~ "cao",
+    conf_cases < median(conf_cases) / 2.5 ~ "thấp",
+    TRUE ~ "còn lại"
+  ))
+
+# Số ca trung bình và ngưỡng (phân vị 75%) của một nhóm năm
+tinh_nhom <- function(so_lieu) {
+  mo_hinh <- MASS::glm.nb(conf_cases ~ 1, data = so_lieu)
+  trung_binh <- unname(exp(coef(mo_hinh)))
+  tibble(so_nam = nrow(so_lieu), trung_binh = trung_binh,
+         nguong = qnbinom(0.75, size = mo_hinh$theta, mu = trung_binh))
+}
+
+map_dfr(c(2000, 2013, 2023), \(nam) {
+  cac_nam <- filter(tuan_40, year <= nam)
+  bind_rows(
+    "giữ tất cả các năm" = tinh_nhom(cac_nam),
+    "bỏ năm cao và năm thấp" = tinh_nhom(filter(cac_nam, loai == "còn lại")),
+    .id = "cach_tinh"
+  ) |>
+    mutate(den_nam = nam, .before = 1)
+})
+```
+
 ## Cần bao nhiêu năm số liệu?
 
 Mỗi năm chỉ có một tuần 40, nên có bao nhiêu năm số liệu thì mô hình của tuần 40 có bấy nhiêu giá trị. Về mặt toán học, chỉ cần hai năm là đã ước lượng được μ và θ, miễn là phương sai của số ca lớn hơn trung bình ([Aragón và cộng sự, 1992](https://ideas.repec.org/a/eee/stapro/v15y1992i5p375-379.html)). Tuy nhiên, với ít năm như vậy, hàm `glm.nb` nhiều khi không hội tụ. Với số liệu của Puerto Rico, nếu chỉ dùng 5 năm liên tiếp thì có 8,7% số mô hình không hội tụ, còn nếu dùng 10 năm thì tỷ lệ này là 1,4%.
@@ -248,6 +295,7 @@ Nguồn: Thayer và cộng sự (2025), [*BMJ Open* 15:e106182](https://doi.org/
 <script src="js/cdc-story.js"></script>
 <script src="js/cdc-stage.js"></script>
 <script src="js/cdc-kit.js"></script>
+<script src="js/cdc-keep.js"></script>
 <script src="js/cdc-years.js"></script>
 <script src="js/mem-core.js"></script>
 <script src="js/cdc-season.js"></script>
