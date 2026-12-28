@@ -1,0 +1,255 @@
+---
+title: "Cách tính ngưỡng cảnh báo sốt xuất huyết ở Puerto Rico"
+lang: vi
+format:
+  html:
+    theme: [cosmo, assets/theme.scss]
+    css: assets/tokens.css
+    include-in-header: assets/head-fonts.html
+    embed-resources: true
+    page-layout: full
+    body-classes: one-figure
+    code-overflow: wrap
+    language:
+      copy-button-tooltip: "Sao chép"
+      copy-button-tooltip-success: "Đã sao chép"
+execute:
+  echo: false
+  warning: false
+  message: false
+editor:
+  markdown:
+    wrap: none
+---
+
+Để biết số ca của một tuần có cao bất thường hay không, Thayer và cộng sự (2025) so số ca đó với số ca cùng tuần của các năm trước. Từ những số liệu này, nhóm tác giả ước lượng một mô hình hồi quy nhị thức âm cho từng tuần, rồi tính phân vị 60%, 75% và 90% từ mô hình đó. Làm như vậy cho mọi tuần từ năm 2001 đến năm 2024 rồi nối các phân vị cùng mức với nhau, ta được ba đường như trong bài báo.
+
+```{=html}
+<div id="viz-cdc-pr"></div>
+```
+
+Trong ba đường này, nhóm tác giả chọn đường phân vị 75% làm ngưỡng cảnh báo. Khi số ca vượt ngưỡng này từ hai tuần liên tiếp trở lên thì được coi là có dịch.
+
+```{r}
+#| label: thuat-toan
+#| echo: true
+#| code-fold: true
+#| code-summary: "Xem code R"
+library(tidyverse)
+
+df <- read.csv("data/weekly_data_dengue_epidemic_alert_thresholds_1986_June2024.csv") |>
+  mutate(weekdate = as.Date(weekdate))
+
+# Bước 1 đến bước 6 là vòng lặp của nhóm tác giả. Ba cột cuối được thêm vào để vẽ hình.
+threshold_evol <- tibble()
+for (yr in 2001:2024) {
+  for (wk in 1:52) {
+    this_nb <- MASS:::glm.nb(conf_cases ~ 1,
+                             data = filter(df, week == wk,
+                                           weekdate < as.Date(paste0(yr, '-01-01'))))
+    threshold_evol <- bind_rows(threshold_evol,
+                                tibble(
+                                  year = yr,
+                                  week = wk,
+                                  q60 = qnbinom(0.60, size = this_nb$theta,
+                                                mu = exp(this_nb$coefficients[[1]])),
+                                  q75 = qnbinom(0.75, size = this_nb$theta,
+                                                mu = exp(this_nb$coefficients[[1]])),
+                                  q90 = qnbinom(0.90, size = this_nb$theta,
+                                                mu = exp(this_nb$coefficients[[1]])),
+                                  mu = exp(this_nb$coefficients[[1]]),
+                                  theta = this_nb$theta,
+                                  khong_hoi_tu = !is.null(this_nb$th.warn)
+                                ))
+  }
+}
+
+# Bước 7 làm trơn ba đường bằng trung bình có trọng số của 11 tuần.
+# Các tuần cuối năm 2024 không có đủ 5 tuần phía sau, nên nhóm tác giả dùng tạm tuần 1 đến tuần 5 của chính năm này.
+smooth.filt <- c(1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1)/36
+df_thresh <- left_join(df, threshold_evol, by = c("year", "week"))
+lam_tron <- function(q) {
+  dem <- q[which(df_thresh$year == 2024)[1:5]]
+  as.numeric(head(stats::filter(c(q, dem), smooth.filt, circular = TRUE), -5))
+}
+df_thresh <- df_thresh |>
+  mutate(q60.sm = lam_tron(q60), q75.sm = lam_tron(q75), q90.sm = lam_tron(q90))
+```
+
+## Cần bao nhiêu năm số liệu?
+
+Mỗi năm chỉ có một tuần 40, nên có bao nhiêu năm số liệu thì mô hình của tuần 40 có bấy nhiêu giá trị. Về mặt toán học, chỉ cần hai năm là đã ước lượng được μ và θ, miễn là phương sai của số ca lớn hơn trung bình ([Aragón và cộng sự, 1992](https://ideas.repec.org/a/eee/stapro/v15y1992i5p375-379.html)). Tuy nhiên, với ít năm như vậy, hàm `glm.nb` nhiều khi không hội tụ. Với số liệu của Puerto Rico, nếu chỉ dùng 5 năm liên tiếp thì có 8,7% số mô hình không hội tụ, còn nếu dùng 10 năm thì tỷ lệ này là 1,4%.
+
+Kể cả khi mô hình hội tụ, ngưỡng tính từ ít năm vẫn có thể lệch rất xa so với ngưỡng thật. Để biết lệch bao nhiêu, ta giả sử số ca tuần 40 thật sự có phân phối nhị thức âm như đã khớp ở bước 2, với μ = 70 và θ = 1,44. Khi đó, ngưỡng thật là phân vị 75% của phân phối này, bằng 96 ca. Ta tạo ngẫu nhiên số ca của *n* năm từ phân phối đó, tính lại ngưỡng, rồi lặp lại 1.000 lần với mỗi *n*.
+
+```{r}
+#| label: mo-phong-so-nam
+#| include: false
+# 1. Khớp mô hình cho từng tuần với 5 hoặc 10 năm liên tiếp, rồi tính tỷ lệ mô hình không hội tụ
+khong_hoi_tu <- function(ca) {
+  mo_hinh <- tryCatch(suppressWarnings(MASS::glm.nb(ca ~ 1)), error = \(e) NULL)
+  is.null(mo_hinh) || !is.null(mo_hinh$th.warn)
+}
+expand_grid(so_nam = c(5, 10), nam_dau = 1986:2019, tuan = 1:52) |>
+  filter(nam_dau + so_nam - 1 <= 2023) |>
+  mutate(loi = pmap_lgl(list(so_nam, nam_dau, tuan), \(n, a, w) {
+    khong_hoi_tu(df$conf_cases[df$week == w & df$year %in% a:(a + n - 1)])
+  })) |>
+  group_by(so_nam) |>
+  summarise(ty_le = mean(loi))
+
+# 2. Mô phỏng
+# Phân phối thật của số ca tuần 40, lấy theo mô hình đã khớp cho năm 2001
+mu <- 70
+theta <- 1.44
+nguong_that <- qnbinom(0.75, size = theta, mu = mu)
+
+# Tính ngưỡng từ số ca của n năm. Khi có ít giá trị, glm.nb có thể không hội tụ,
+# nên ở đây dùng optimize() để tìm theta có log-likelihood lớn nhất.
+tinh_nguong <- function(ca) {
+  log_lik <- \(log_theta) sum(dnbinom(ca, size = exp(log_theta), mu = mean(ca), log = TRUE))
+  log_theta <- optimize(log_lik, c(-5, 10), maximum = TRUE)$maximum
+  qnbinom(0.75, size = exp(log_theta), mu = mean(ca))
+}
+
+# Với mỗi số năm từ 3 đến 40, tạo ngẫu nhiên số ca rồi tính ngưỡng, lặp lại 1.000 lần
+set.seed(2025)
+mo_phong <- expand_grid(so_nam = 3:40, lan = 1:1000) |>
+  mutate(nguong = map_dbl(so_nam, \(n) tinh_nguong(rnbinom(n, size = theta, mu = mu))))
+
+tom_tat <- mo_phong |>
+  group_by(so_nam) |>
+  summarise(thap = quantile(nguong, 0.05), giua = median(nguong), cao = quantile(nguong, 0.95))
+
+ggplot(tom_tat, aes(x = so_nam)) +
+  geom_ribbon(aes(ymin = thap, ymax = cao), alpha = 0.2) +
+  geom_line(aes(y = giua)) +
+  geom_hline(yintercept = nguong_that, linetype = "dashed") +
+  labs(x = "Số năm số liệu", y = "Ngưỡng (ca)")
+```
+
+```{r}
+#| label: khoang
+khoang <- \(n) with(filter(tom_tat, so_nam == n), paste("từ", round(thap), "đến", round(cao), "ca"))
+```
+
+```{=html}
+<div id="viz-cdc-years"></div>
+```
+
+Với 5 năm số liệu, 90% số ngưỡng tính được nằm trong khoảng `r khoang(5)`. Với 15 năm, khoảng này là `r khoang(15)`, và với 38 năm, như khi tính ngưỡng cho năm 2024, vẫn còn `r khoang(38)`. Như vậy, càng có nhiều năm thì ngưỡng càng chính xác, nhưng sai số giảm rất chậm nên không có một mốc tối thiểu rõ ràng. Nếu cần một con số cụ thể thì nên có ít nhất 10 năm, và tốt hơn là từ 15 năm trở lên, vì khi đó ngưỡng tính được thường không lệch quá một phần ba so với ngưỡng thật. Nhóm tác giả cũng chỉ tính ngưỡng từ năm 2001 để có đủ số liệu của các năm trước, tức là 15 năm (1986 đến 2000).
+
+Nếu gộp thêm vài tuần trước và sau để có nhiều giá trị hơn thì ngưỡng cũng không chính xác hơn bao nhiêu, vì số ca của những tuần gần nhau trong cùng một năm tương quan rất mạnh (hệ số tương quan khoảng 0,9).
+
+```{r}
+#| ref.label: mo-phong-so-nam
+#| echo: true
+#| eval: false
+#| code-fold: true
+#| code-summary: "Xem code R kiểm tra hội tụ và mô phỏng"
+```
+
+## Khi mùa dịch đến sớm hoặc muộn
+
+Mỗi tuần có một ngưỡng riêng, nên cùng là 50 ca một tuần nhưng vào mùa dịch thì bình thường, còn vào những tháng ít ca lại là bất thường. Vì vậy, khi mùa dịch đến sớm hoặc muộn hơn mọi năm, phương pháp này vẫn có thể cảnh báo dù đỉnh dịch không cao hơn thường lệ. Với số liệu của Puerto Rico, một mùa dịch trung bình chỉ cần đến sớm 3 tuần hoặc muộn 4 tuần là có cảnh báo, còn nếu chỉ lệch 1 đến 2 tuần thì chưa có.
+
+```{=html}
+<div id="viz-cdc-shift"></div>
+```
+
+Hai trường hợp này có ý nghĩa khác nhau. Khi mùa dịch đến sớm, cảnh báo xuất hiện ngay lúc số ca bắt đầu tăng, trước đỉnh dịch nhiều tuần. Khi mùa dịch đến muộn, cảnh báo thường chỉ xuất hiện sau khi dịch đã qua đỉnh, nên không còn nhiều tác dụng.
+
+Đầu năm 2024 ở Puerto Rico là một ví dụ có thật. Từ tuần 4 đến tuần 13, mỗi tuần chỉ có từ 44 đến 66 ca, thấp hơn đỉnh của một mùa dịch trung bình (71 ca), nhưng vẫn vượt ngưỡng vì mọi năm vào lúc này mỗi tuần chỉ còn khoảng 17 đến 35 ca. Đến tháng 3, Puerto Rico tuyên bố tình trạng khẩn cấp về y tế công cộng, và ngưỡng này là một trong những căn cứ để công bố dịch. Sau đó, số ca tiếp tục tăng, lên đến 126 ca trong tuần 23.
+
+## So với MEM
+
+[MEM](https://drthinhong.com/epr/mem.html) (Moving Epidemic Method) chỉ có một ngưỡng dịch cho cả mùa, được tính từ những tuần có nhiều ca nhất trước đợt dịch của các mùa trước. Vì ngưỡng này không thay đổi theo tuần, MEM chỉ xét số ca đã tăng đến mức đó hay chưa, không xét lúc đó là tuần nào trong năm.
+
+```{=html}
+<div id="viz-cdc-mem"></div>
+```
+
+Vì vậy, hai phương pháp phù hợp với hai mục đích khác nhau. MEM cho biết mùa dịch đã bắt đầu hay chưa, nên vẫn cảnh báo khi mùa dịch đến đúng lúc và có quy mô bình thường. Phương pháp của Thayer cho biết số ca có cao hơn mọi năm vào cùng thời điểm hay không, nên không cảnh báo trong trường hợp này.
+
+::: {.ghi-chu}
+Mùa dịch trung bình và ngưỡng của Thayer trong hình được tính từ số liệu năm 1986 đến năm 2003. Ngưỡng của MEM được tính từ 10 mùa gần nhất (1994/95 đến 2003/04), mỗi mùa bắt đầu từ tuần 17 là tuần ít ca nhất trong năm. Tham số δ được đặt là 1,2% thay cho giá trị mặc định 2,8%. Với giá trị mặc định, đợt dịch mà MEM tìm được quá ngắn (từ 2 đến 16 tuần), nên ngưỡng lên đến 124 ca, cao hơn cả đỉnh của một mùa dịch trung bình (74 ca).
+:::
+
+## So với RKI 3
+
+[RKI 3](https://drthinhong.com/epr/rki.html) cũng so số ca với cùng thời điểm của các năm trước, nhưng chọn tuần tham chiếu theo cách khác. Phương pháp của Thayer chỉ lấy đúng tuần đang xét nhưng của tất cả các năm trước, còn RKI 3 lấy thêm 4 tuần trước và 4 tuần sau nhưng chỉ của 2 năm gần nhất. Vì vậy, RKI 3 cần ít số liệu hơn, chỉ cần hơn 2 năm là dùng được. Cách tính ngưỡng cũng đơn giản hơn: RKI 3 không khớp phân phối nhị thức âm mà lấy trung bình số ca của các tuần tham chiếu rồi cộng thêm 2 lần độ lệch chuẩn, hoặc tra bảng Poisson khi trung bình không quá 20 ca.
+
+```{=html}
+<div id="viz-cdc-rki"></div>
+```
+
+Đổi lại, ngưỡng của RKI 3 phụ thuộc hoàn toàn vào 2 năm gần nhất. Sau đợt dịch năm 2010, ngưỡng này lên đến 704 ca, nên trong đợt dịch năm 2012, RKI 3 chỉ cảnh báo 9 tuần, còn phương pháp của Thayer cảnh báo 34 tuần. Ngược lại, sau mấy năm ít ca, ngưỡng của năm 2020 chỉ còn từ 3 đến 13 ca, nên RKI 3 cảnh báo đến 51 tuần, dù tuần cao nhất của năm đó chỉ có 40 ca.
+
+## So với Bayes
+
+Phương pháp [Bayes](https://drthinhong.com/epr/bayes.html) cũng lấy một phân vị của phân phối nhị thức âm làm ngưỡng, nhưng khác với phương pháp của Thayer ở hai điểm.
+
+Điểm thứ nhất là tuần tham chiếu. Theo mặc định, Bayes dùng 6 tuần ngay trước tuần đang xét, nên chỉ cho biết số ca có tăng đột ngột so với những tuần vừa qua hay không. Vì vậy, Bayes cảnh báo cả khi số ca tăng theo mùa như mọi năm. Chẳng hạn, năm 2003 có 7 tuần Bayes cảnh báo, trong khi phương pháp của Thayer không cảnh báo tuần nào. Ngược lại, khi số ca đã ở mức cao được vài tuần thì ngưỡng cũng tăng theo, nên Bayes thường không cảnh báo nữa. Ví dụ, tuần 40 năm 2001 có 105 ca, vượt phân vị 75% trong phương pháp của Thayer (96 ca) nhưng không vượt phân vị 95% trong phương pháp Bayes (110 ca). Với bệnh có tính mùa, cũng có thể cho Bayes dùng các tuần cùng thời điểm của những năm trước, giống RKI 3.
+
+```{=html}
+<div id="viz-cdc-bayes"></div>
+```
+
+Điểm thứ hai là lý do dùng phân phối nhị thức âm. Trong phương pháp của Thayer, số ca của cùng một tuần chênh nhau rất nhiều giữa các năm, và tham số θ mô tả mức chênh lệch đó. Còn trong phương pháp Bayes, số ca mỗi tuần được giả định theo phân phối Poisson. Phân phối dự báo (predictive distribution) của tuần đang xét là nhị thức âm vì số ca trung bình chỉ được ước lượng từ 6 tuần, nên phải tính thêm phần chưa chắc chắn của ước lượng này. Do đó, phân phối của Bayes hẹp hơn nhiều so với phân phối của Thayer, như trong hình trên.
+
+```{r}
+#| label: rki-va-bayes
+#| echo: true
+#| code-fold: true
+#| code-summary: "Xem code R tính ngưỡng của RKI 3 và Bayes"
+so_lieu <- df |>
+  arrange(year, week) |>
+  filter(!is.na(conf_cases))
+chuoi <- surveillance::sts(observed = so_lieu$conf_cases, start = c(1986, 1), frequency = 52)
+xet <- which(so_lieu$year >= 2001)     # những tuần cần tính ngưỡng
+
+rki3 <- surveillance::rki(chuoi, control = list(range = xet, b = 2, w = 4, actY = FALSE))
+bayes <- surveillance::bayes(chuoi, control = list(range = xet, b = 0, w = 6, actY = TRUE,
+                                                  alpha = 0.05))
+
+so_sanh <- so_lieu |>
+  filter(year >= 2001) |>
+  transmute(year, week, conf_cases,
+            nguong_rki3 = as.numeric(surveillance::upperbound(rki3)),
+            nguong_bayes = as.numeric(surveillance::upperbound(bayes)))
+```
+
+```{r}
+#| label: so-lieu-cho-hinh
+#| output: asis
+# Ghi số ca và kết quả của vòng lặp vào trang để các file js/cdc-*.js dùng khi vẽ hình.
+df <- arrange(df, year, week)
+th <- df_thresh |> filter(year >= 2001) |> arrange(year, week)
+hinh <- list(
+  y0 = min(df$year), ya = 2001, yb = 2024,
+  cases = unname(split(df$conf_cases, df$year)),
+  mu = th$mu, theta = th$theta, q60 = th$q60, q75 = th$q75, q90 = th$q90,
+  s60 = th$q60.sm, s75 = th$q75.sm, s90 = th$q90.sm, bad = I(which(th$khong_hoi_tu) - 1)
+)
+cat("```{=html}\n<script>const CDCDATA = ", jsonlite::toJSON(hinh, auto_unbox = TRUE, na = "null", digits = I(8)), ";</script>\n```\n", sep = "")
+hinh_phu <- list(
+  mu = mu, theta = theta, that = nguong_that,
+  nam = tom_tat$so_nam, thap = tom_tat$thap, giua = tom_tat$giua, cao = tom_tat$cao,
+  rki3 = round(so_sanh$nguong_rki3, 2), bayes = so_sanh$nguong_bayes
+)
+cat("```{=html}\n<script>const CDCPLUS = ", jsonlite::toJSON(hinh_phu, auto_unbox = TRUE, digits = I(8)), ";</script>\n```\n", sep = "")
+```
+
+Nguồn: Thayer và cộng sự (2025), [*BMJ Open* 15:e106182](https://doi.org/10.1136/bmjopen-2025-106182). Code và số liệu: [CDCgov/dengue_epidemic_thresholds](https://github.com/CDCgov/dengue_epidemic_thresholds). Ngưỡng của RKI 3 và Bayes được tính bằng gói `surveillance`, còn ngưỡng của MEM được tính bằng file `mem-core.js` của chương MEM.
+
+```{=html}
+<script src="js/d3.min.js"></script>
+<script src="js/cdc-core.js"></script>
+<script src="js/cdc-story.js"></script>
+<script src="js/cdc-stage.js"></script>
+<script src="js/cdc-kit.js"></script>
+<script src="js/cdc-years.js"></script>
+<script src="js/mem-core.js"></script>
+<script src="js/cdc-season.js"></script>
+<script src="js/cdc-methods.js"></script>
+```

@@ -1,0 +1,24 @@
+/* ============================================================
+   Màu dùng trong biểu đồ SVG, dạng biến CSS.
+   Lấy từ epr/assets/tokens.css (bảng màu Harbor). Khi đổi màu,
+   sửa cả assets/theme.scss.
+   Mỗi vai trò có một màu tươi cho nét và cột, và một màu đậm
+   (Ink) cho chữ trên nền trắng.
+   ============================================================ */
+:root {
+  --epr-ink: #14263b;
+  --epr-heading: #002147;
+  --epr-muted: #647587;
+  --epr-grid: #e3edf9;
+  --epr-gridStrong: #cfe0f2;
+  --epr-surface: #ffffff;
+  --epr-surfaceAlt: #f1f6fd;
+  --epr-expected: #0E9AAB;         /* số liệu các năm trước, mức trung bình */
+  --epr-expectedInk: #0A6E7D;
+  --epr-accent: #1B4DC7;           /* thứ đang được chọn */
+  --epr-alarm: #E0960A;            /* phân vị 60% */
+  --epr-alarmInk: #9A5B00;
+  --epr-alarmStrong: #E0574E;      /* phân vị 75% */
+  --epr-alarmStrongInk: #C1343F;
+  --epr-inactive: #aab8cc;         /* các tuần khác */
+}

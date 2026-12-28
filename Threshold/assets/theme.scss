@@ -1,0 +1,457 @@
+/*-- scss:defaults --*/
+// ============================================================
+//  Theme cho các trang trong thư mục Threshold
+//  Lấy từ epr/assets/theme.scss (bảng màu Harbor, chữ Inter và
+//  Source Serif 4), chỉ giữ những phần các trang ở đây cần.
+//
+//  Cách dùng trong YAML của một file .qmd:
+//    format:
+//      html:
+//        theme: [cosmo, assets/theme.scss]
+//        css: assets/tokens.css
+//        include-in-header: assets/head-fonts.html
+//
+//  Màu của biểu đồ SVG lấy từ assets/tokens.css. Khi đổi màu thì
+//  sửa ở cả hai file.
+//  Luôn viết "property: value", có dấu cách sau dấu hai chấm.
+// ============================================================
+
+// ---- Màu, chữ, bo góc ----
+$ox-blue: #002147;
+$ox-blue-2: #0a3161;
+$cobalt: #1B4DC7;
+$cobalt-2: #143aa6;
+$ink: #14263b;
+$ink-2: #42566b;
+$ink-3: #647587;
+$surface: #f1f6fd;
+$surface-2: #e6f0fb;
+$border: #e3edf9;
+$border-strong: #cfe0f2;
+$c-s-ink: #1B4DC7;
+$c-i-line: #E0574E;
+$c-i-ink: #C1343F;
+$c-r-ink: #0E7A54;
+$c-e-line: #E0960A;
+$c-e-ink: #9A5B00;
+$c-v-line: #7E5AD6;
+$c-v-ink: #6742BE;
+$c-aux-line: #0E9AAB;
+$c-aux-ink: #0A6E7D;
+$font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+$font-serif: 'Source Serif 4', Georgia, 'Times New Roman', serif;
+$font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+$fs-root: 15px;
+$radius: 14px;
+$radius-sm: 10px;
+
+// ---- Chữ (Bootstrap) ----
+$web-font-path: false;            // không tải Source Sans Pro, bộ chữ mặc định của cosmo
+$font-family-sans-serif: $font-sans !default;
+$font-family-monospace: $font-mono !default;
+$headings-font-family: $font-serif !default;
+$font-size-root: $fs-root !default;
+$headings-font-weight: 600 !default;
+$headings-line-height: 1.2 !default;
+$line-height-base: 1.62 !default;
+
+// ---- Màu (Bootstrap) ----
+$body-color: $ink !default;
+$primary: $ox-blue !default;
+$secondary: $ink-2 !default;
+$link-color: $cobalt !default;
+$link-hover-color: $cobalt-2 !default;
+$headings-color: $ox-blue !default;
+$border-color: $border !default;
+$border-radius: $radius !default;
+$border-radius-sm: $radius-sm !default;
+$border-radius-lg: $radius !default;
+$code-color: $c-v-ink !default;
+$code-bg: $surface-2 !default;
+$success: $c-r-ink !default;
+$info: $c-s-ink !default;
+$warning: $c-e-ink !default;
+$danger: $c-i-ink !default;
+$callout-color-note: $c-s-ink !default;
+$callout-color-tip: $c-r-ink !default;
+$callout-color-important: $c-i-ink !default;
+$callout-color-warning: $c-e-ink !default;
+$callout-color-caution: $c-v-ink !default;
+
+/*-- scss:rules --*/
+
+// ---- Nhịp chữ ----
+body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+h1, h2, h3, h4, h5 { letter-spacing: -0.012em; }
+h1 { letter-spacing: -0.022em; }
+a { text-underline-offset: 2px; text-decoration-thickness: 1.5px; }
+
+// ---- Tiêu đề trang ----
+#title-block-header .quarto-title h1.title { font-weight: 700; letter-spacing: -0.028em; }
+#title-block-header .subtitle { color: $ink-2; font-size: 1.1rem; }
+.header-section-number { color: $ox-blue-2; opacity: 0.78; }
+
+// ---- Mục lục bên phải ----
+nav[role="doc-toc"] a, #TOC a {
+  color: $ink-3;
+  border-left: 2px solid transparent;
+  padding-left: 0.6rem;
+  transition: color 0.18s ease, border-color 0.18s ease;
+}
+nav[role="doc-toc"] a:hover { color: $ox-blue; }
+nav[role="doc-toc"] a.active, #TOC a.active {
+  color: $cobalt;
+  border-left-color: $cobalt;
+  font-weight: 600;
+}
+nav[role="doc-toc"] > h2, nav[role="doc-toc"] .h2 {
+  color: $ink-3;
+  font-family: $font-sans;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  font-weight: 700;
+}
+
+// ---- Code ----
+// tắt chữ ghép của JetBrains Mono, để <-, |> và >= hiện đúng như khi gõ
+code, pre, pre code { font-variant-ligatures: none; }
+p code, li code, td code, :not(pre) > code {
+  background: $surface-2;
+  color: $c-v-ink;
+  padding: 0.12em 0.4em;
+  border-radius: 6px;
+  border: 1px solid $border;
+  font-size: 0.86em;
+}
+div.sourceCode {
+  background: $surface;
+  border: 1px solid $border;
+  border-radius: $radius-sm;
+  margin: 1rem 0;
+}
+div.sourceCode pre.sourceCode { background: transparent; padding: 0.85rem 1rem; }
+.code-copy-button { color: $ink-3; border-radius: 8px; }
+.code-copy-button:hover { color: $cobalt; background: $surface-2; }
+.sourceCode.hidden + .code-copy-button { display: none; }
+.cell-output pre { background: transparent; border: 1px solid $border; border-radius: $radius-sm; padding: 0.75rem 1rem; font-size: 0.84em; color: $ink-2; }
+.cell-output pre code { background: transparent; border: 0; padding: 0; color: inherit; font-size: inherit; }
+
+// ---- Khung ghi chú ----
+.callout { border-radius: $radius; }
+.callout .callout-title { font-family: $font-sans; font-weight: 700; letter-spacing: -0.01em; }
+.callout .callout-title-container { font-weight: 700; }
+
+// ---- Bảng ----
+table.table { font-size: 0.95em; }
+table.table > thead { background: $ox-blue; color: #fff; }
+table.table > thead th { border-color: $ox-blue-2; font-weight: 600; letter-spacing: 0.01em; }
+table.table > tbody td { border-color: $border; }
+table.table > tbody tr:nth-child(even) > * { background: $surface; }
+.table > :not(caption) > * > * { padding: 0.6rem 0.8rem; }
+
+// ---- Hình và chú thích ----
+figure figcaption, .figure-caption, .quarto-figure figcaption, .subfigure-caption {
+  color: $ink-3;
+  font-size: 0.85em;
+  line-height: 1.5;
+  margin-top: 0.5rem;
+}
+.quarto-figure img, figure img, .cell-output-display img, p img { max-width: 100%; height: auto; }
+
+// ---- Bàn phím, màn hình cảm ứng, người dùng tắt hiệu ứng ----
+a:focus-visible, button:focus-visible, .btn:focus-visible,
+input:focus-visible, select:focus-visible, .nav-link:focus-visible {
+  outline: 3px solid rgba(27, 77, 199, 0.55);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+a, button, .btn, summary, .code-copy-button { -webkit-tap-highlight-color: rgba(27, 77, 199, 0.14); }
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; scroll-behavior: auto !important; }
+}
+
+// ---- Trang chỉ có một hình lớn (body-classes: one-figure) ----
+// Chữ rộng vừa đủ đọc, hình rộng hết khung, mép trái thẳng hàng nhau.
+.one-figure #quarto-document-content { grid-column: screen-start / screen-end; width: 100%; max-width: 1280px; margin-inline: auto; padding-inline: 1rem; }
+.one-figure #title-block-header { margin-block: 0 0.8rem; }
+.one-figure #title-block-header h1.title { font-size: 1.9rem; margin-bottom: 0.15rem; }
+.one-figure #title-block-header .subtitle { font-size: 1.05rem; margin: 0; }
+.one-figure #quarto-document-content > p, .one-figure #quarto-document-content > section > p { max-width: 57rem; margin-bottom: 0.7rem; text-wrap: pretty; }
+.one-figure #quarto-document-content > section.level2 > h2 { margin-top: 2.2rem; }
+.one-figure .ghi-chu p { max-width: 57rem; margin-bottom: .7rem; color: $ink-3; font-size: .9rem; line-height: 1.55; text-wrap: pretty; }
+.one-figure details.code-fold { max-width: 56rem; }
+.one-figure details.code-fold > summary { color: $cobalt; font-weight: 600; cursor: pointer; width: fit-content; }
+
+// ---- Tài liệu tham khảo ----
+div.csl-entry { overflow-wrap: break-word; }
+
+
+// ============================================================
+//  Hình tương tác của cdc-pr.qmd (js/cdc-*.js)
+//  Mọi quy tắc ở dưới bắt đầu bằng .cdc-fig nên không ảnh hưởng
+//  phần khác của trang.
+//
+//  Vai trò của màu, theo các hình của chương MEM trong epr:
+//    teal      số ca của các năm trước ở tuần đang xét, và trung bình
+//    cobalt    tuần đang xét, bước đang chạy
+//    amber, red, violet   phân vị 60%, 75%, 90%
+//    inactive  số ca của các tuần khác
+// ============================================================
+
+.cdc-fig {
+  --bg: var(--epr-surface, #ffffff);
+  --ink: var(--epr-ink, #{$ink});
+  --ink2: #{$ink-2};
+  --muted: var(--epr-muted, #{$ink-3});
+  --head: var(--epr-heading, #{$ox-blue});
+  --rule: var(--epr-grid, #{$border});
+  --rule2: var(--epr-gridStrong, #{$border-strong});
+  --surf: var(--epr-surfaceAlt, #{$surface});
+  --cobalt: var(--epr-accent, #{$cobalt});
+  --cobalt2: #{$cobalt-2};
+  --teal: var(--epr-expected, #{$c-aux-line});
+  --tealInk: var(--epr-expectedInk, #{$c-aux-ink});
+  --p60: var(--epr-alarm, #{$c-e-line});
+  --p60ink: var(--epr-alarmInk, #{$c-e-ink});
+  --p75: var(--epr-alarmStrong, #{$c-i-line});
+  --p75ink: var(--epr-alarmStrongInk, #{$c-i-ink});
+  --p90: #{$c-v-line};
+  --p90ink: #{$c-v-ink};
+  --inactive: var(--epr-inactive, #aab8cc);
+  --sans: #{$font-sans};
+  --mono: #{$font-mono};
+  --serif-it: Georgia, 'Times New Roman', serif;
+
+  display: grid;
+  grid-template-columns: 24.4rem minmax(0, 1fr);
+  gap: 0 1.4rem;
+  align-items: start;
+  margin: 1rem 0 1.2rem;
+  scroll-margin: 10px;
+  padding: 1.35rem 1.45rem 1.1rem;
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  background: var(--bg);
+  box-shadow: 0 1px 2px rgba(0, 33, 71, .04);
+  font-family: var(--sans);
+  color: var(--ink);
+  line-height: 1.5;
+  text-align: left;
+}
+.cdc-fig .side { display: flex; flex-direction: column; gap: .7rem; min-width: 0; }
+.cdc-fig .stage { min-width: 0; position: relative; }
+
+// ---- Nút, thanh trượt ----
+.cdc-fig .btns { display: flex; flex-wrap: wrap; gap: .5rem; }
+.cdc-fig .btns button { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 40px; padding: .45rem .5rem; border-radius: 10px; border: 1px solid var(--head); font: inherit; font-size: .92rem; font-weight: 600; white-space: nowrap; cursor: pointer; touch-action: manipulation; transition: background .15s, border-color .15s, color .15s; }
+.cdc-fig .btns svg { width: 11px; height: 11px; flex: none; }
+.cdc-fig .btns button { background: var(--bg); color: var(--head); }
+.cdc-fig .btns .main { background: var(--head); color: #fff; }
+.cdc-fig .btns .hot { background: var(--cobalt); border-color: var(--cobalt); color: #fff; }
+@media (hover: hover) {
+  .cdc-fig .btns .main:hover, .cdc-fig .btns .hot:hover { background: var(--cobalt2); border-color: var(--cobalt2); }
+  .cdc-fig .btns button:not(.hot):not(.main):hover { background: var(--surf); }
+  .cdc-fig .st:not(.on) .st-h:hover .nm { color: var(--cobalt); }
+}
+.cdc-fig .wk { display: flex; align-items: center; gap: .4rem; }
+.cdc-fig .wk .k { font-size: .86rem; font-weight: 600; color: var(--muted); }
+.cdc-fig .wk .v { font-size: .9rem; font-weight: 600; color: var(--cobalt); min-width: 4.4rem; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cdc-fig .step { flex: none; width: 1.9rem; height: 1.9rem; border: 1px solid var(--rule2); border-radius: 8px; background: var(--bg); color: var(--head); font-size: 1.05rem; line-height: 1; cursor: pointer; padding: 0; touch-action: manipulation; }
+.cdc-fig .step:disabled { opacity: .35; cursor: default; }
+.cdc-fig .rng { --p: 0%; -webkit-appearance: none; appearance: none; flex: 1 1 4rem; width: 4rem; min-width: 0; height: 32px; background: transparent; margin: 0 .1rem; cursor: pointer; }
+.cdc-fig .rng::-webkit-slider-runnable-track { height: 5px; border-radius: 3px; background: linear-gradient(to right, var(--cobalt) 0 var(--p), var(--rule2) var(--p) 100%); }
+.cdc-fig .rng::-moz-range-track { height: 5px; border-radius: 3px; background: var(--rule2); }
+.cdc-fig .rng::-moz-range-progress { height: 5px; border-radius: 3px; background: var(--cobalt); }
+.cdc-fig .rng::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #fff; border: 2px solid var(--cobalt); box-shadow: 0 1px 3px rgba(0, 33, 71, .25); margin-top: -7.5px; }
+.cdc-fig .rng::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 2px solid var(--cobalt); box-shadow: 0 1px 3px rgba(0, 33, 71, .25); }
+.cdc-fig button:focus-visible, .cdc-fig .rng:focus-visible { outline: 3px solid rgba(27, 77, 199, .35); outline-offset: 2px; }
+
+// ---- Thuật toán: bảy bước, bước đang xem thì mở ra ----
+.cdc-fig .algo { display: flex; flex-direction: column; min-width: 0; margin-top: .1rem; }
+.cdc-fig .st { border-radius: 11px; padding: .3rem .65rem; transition: background .2s; }
+.cdc-fig .st.on { background: var(--surf); padding-block: .45rem .55rem; }
+.cdc-fig .st.rule { position: relative; margin-top: .6rem; }
+.cdc-fig .st.rule::before { content: ''; position: absolute; left: .65rem; right: .65rem; top: -.33rem; border-top: 1px solid var(--rule); }
+.cdc-fig .st-h { display: grid; grid-template-columns: 1.75rem 1fr auto; align-items: center; width: 100%; padding: 0; border: 0; background: none; font: inherit; text-align: left; color: inherit; cursor: pointer; }
+.cdc-fig .st .n { width: 1.27rem; height: 1.27rem; border-radius: 50%; display: grid; place-items: center; font-size: .74rem; font-weight: 700; color: var(--muted); box-shadow: inset 0 0 0 1.3px var(--rule2); transition: background .15s, color .15s; }
+.cdc-fig .st.done .n { background: #{rgba($cobalt, .12)}; color: var(--cobalt); box-shadow: none; }
+.cdc-fig .st.on .n, .cdc-fig .st.now .n { background: var(--cobalt); color: #fff; box-shadow: none; }
+.cdc-fig .st .nm { font-size: .96rem; font-weight: 600; color: var(--head); transition: color .15s; }
+.cdc-fig .st .out { font-size: .84rem; font-weight: 600; color: var(--tealInk); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cdc-fig .st-b { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .3s ease; }
+.cdc-fig .st.on .st-b { grid-template-rows: 1fr; }
+.cdc-fig .st-in { overflow: hidden; min-height: 0; min-width: 0; padding-left: 1.75rem; }
+.cdc-fig .st-t { display: none; }
+.cdc-fig .st-in p { font-size: .9rem; line-height: 1.47; color: var(--ink2); margin: .25rem 0 .45rem; }
+.cdc-fig .st-in p code { font-size: .84em; padding: .05em .32em; }
+.cdc-fig .st-in pre { margin: 0; padding: .4rem .6rem; border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); font-family: var(--mono); font-size: 11.5px; line-height: 1.55; color: var(--ink2); white-space: pre-wrap; overflow: visible; }
+.cdc-fig .st-in pre code { background: none; border: 0; padding: 0; color: inherit; font-size: inherit; }
+.cdc-fig .st-in pre b { color: var(--cobalt); font-weight: 600; }
+.cdc-fig .inset { margin: .55rem 0 0; }
+.cdc-fig .inset svg { display: block; overflow: visible; font-family: var(--sans); touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.cdc-fig .q60 { color: var(--p60ink); }
+.cdc-fig .q75 { color: var(--p75ink); }
+.cdc-fig .q90 { color: var(--p90ink); }
+.cdc-fig .sym { font-family: var(--serif-it); font-style: italic; font-size: 1.06em; }
+.cdc-fig .nb { white-space: nowrap; }
+.cdc-fig .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+// ---- Hai biểu đồ ----
+.cdc-fig .stage svg { display: block; width: 100%; height: auto; overflow: visible; font-family: var(--sans); touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.cdc-fig .ax { font-size: 12px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.cdc-fig .ax-mid { text-anchor: middle; }
+.cdc-fig .ax-end { text-anchor: end; }
+.cdc-fig .ax.on, .cdc-fig .ax .on { fill: var(--cobalt); font-weight: 600; }
+.cdc-fig .cap { font-size: 13.5px; font-weight: 600; fill: var(--head); font-variant-numeric: tabular-nums; }
+.cdc-fig .cap .no { font-weight: 500; fill: var(--muted); }
+.cdc-fig .base { stroke: var(--rule2); stroke-width: 1.2; }
+.cdc-fig .grid { stroke: var(--rule); stroke-width: 1; stroke-dasharray: 1 3; stroke-linecap: round; }
+.cdc-fig .frame { fill: #fcfdff; stroke: var(--rule2); }
+.cdc-fig .lens { fill: #{rgba($cobalt, .055)}; stroke: #{rgba($cobalt, .28)}; stroke-width: 1; }
+.cdc-fig .ser { fill: var(--inactive); }
+.cdc-fig .head { fill: var(--tealInk); }
+.cdc-fig .num { font-size: 11.5px; font-weight: 600; fill: var(--tealInk); text-anchor: middle; font-variant-numeric: tabular-nums; }
+.cdc-fig .heap { fill: var(--teal); stroke: #fff; stroke-width: 1; }
+.cdc-fig .goal { stroke: var(--cobalt); stroke-width: 1.2; stroke-dasharray: 3 3; }
+.cdc-fig .mu { stroke: var(--teal); stroke-width: 2; }
+.cdc-fig .mudot { fill: var(--teal); stroke: #fff; stroke-width: 1.5; }
+.cdc-fig .axis { stroke: var(--ink2); stroke-width: 1; }
+.cdc-fig .curve { fill: none; stroke: var(--ink2); stroke-width: 1.7; stroke-linejoin: round; }
+.cdc-fig .z0 { fill: #{rgba($c-aux-line, .18)}; }
+.cdc-fig .z60 { fill: #{rgba($c-e-line, .32)}; }
+.cdc-fig .z75 { fill: #{rgba($c-i-line, .32)}; }
+.cdc-fig .z90 { fill: #{rgba($c-v-line, .34)}; }
+.cdc-fig .lev { stroke-width: 1.8; }
+.cdc-fig .pt { stroke: #fff; stroke-width: .9; }
+.cdc-fig .cur { fill: none; stroke-linejoin: round; stroke-linecap: round; stroke-width: 2.1; }
+.cdc-fig .trace { fill: none; stroke: var(--ink2); stroke-width: .8; }
+.cdc-fig .win { fill: #{rgba($cobalt, .1)}; stroke: #{rgba($cobalt, .3)}; }
+.cdc-fig .lab { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; fill: var(--ink2); }
+.cdc-fig .lab .it { font-family: var(--serif-it); font-style: italic; font-size: 14px; }
+.cdc-fig .lab.tl { fill: var(--tealInk); }
+.cdc-fig .lab.hd { fill: var(--head); }
+.cdc-fig .lab.q60 { fill: var(--p60ink); }
+.cdc-fig .lab.q75 { fill: var(--p75ink); }
+.cdc-fig .lab.q90 { fill: var(--p90ink); }
+.cdc-fig .halo { paint-order: stroke; stroke: #fff; stroke-width: 3.5px; stroke-linejoin: round; }
+.cdc-fig .note path { fill: none; stroke: var(--muted); stroke-width: 1; }
+.cdc-fig .tag circle { fill: #e3e9f8; stroke: #fff; stroke-width: 1.5; }
+.cdc-fig .tag text { font-size: 11px; font-weight: 700; fill: var(--cobalt); text-anchor: middle; }
+.cdc-fig .tag.on circle { fill: var(--cobalt); }
+.cdc-fig .tag.on text { fill: #fff; }
+.cdc-fig .veil { fill: #fff; fill-opacity: .8; }
+.cdc-fig .hit { fill: transparent; }
+.cdc-fig .grip { cursor: ns-resize; }
+.cdc-fig .grip circle { fill: #fff; stroke: var(--teal); stroke-width: 1.8; }
+.cdc-fig .grip path { fill: none; stroke: var(--tealInk); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.cdc-fig .ll { fill: none; stroke: var(--head); stroke-width: 1.7; }
+.cdc-fig .best { stroke: var(--rule2); stroke-width: 1.2; stroke-dasharray: 2 3; }
+.cdc-fig .lldot { fill: var(--cobalt); stroke: #fff; stroke-width: 1.6; }
+.cdc-fig .inset .hit { cursor: ew-resize; }
+.cdc-fig .wt { fill: #{rgba($cobalt, .55)}; }
+.cdc-fig .thin { fill: none; stroke: #{rgba($c-i-line, .6)}; stroke-width: .8; }
+.cdc-fig .ring { fill: #fff; stroke: var(--p75); stroke-width: 1.2; }
+
+// ============================================================
+//  Các hình nằm sau hình chính: số năm số liệu, dịch trái mùa và so sánh với phương pháp khác
+//  (js/cdc-years.js, js/cdc-season.js, js/cdc-methods.js)
+//  Màu có cùng vai trò như ở hình chính. Màu đỏ là ngưỡng và những tuần có cảnh báo.
+// ============================================================
+.cdc-fig.sub { display: block; padding: 1.1rem 1.45rem 1rem; margin: 1rem 0 1.4rem; }
+.cdc-fig .hd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem 1rem; margin-bottom: .75rem; }
+.cdc-fig .tt { font-size: 1.04rem; font-weight: 600; line-height: 1.35; color: var(--head); }
+.cdc-fig .pill { display: inline-flex; align-items: center; gap: .5rem; padding: .32rem .85rem; border: 1px solid var(--rule2); border-radius: 999px; font-size: .87rem; font-weight: 600; line-height: 1.4; color: var(--head); font-variant-numeric: tabular-nums; }
+.cdc-fig .pill::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--teal); }
+.cdc-fig .pill.al::before { background: var(--p75); }
+.cdc-fig .ctl { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.1rem; margin-bottom: .8rem; }
+.cdc-fig .ctl .wk { flex: 1 1 15rem; max-width: 27rem; }
+#viz-cdc-shift .ctl .wk { max-width: 31rem; }
+.cdc-fig .ctl .wk .v { min-width: 1.7rem; text-align: left; padding-left: .2rem; }
+#viz-cdc-shift .ctl .wk .v { min-width: 5.9rem; }
+.cdc-fig .noax text { display: none; }
+.cdc-fig .go { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-width: 8.2rem; min-height: 38px; padding: .4rem 1rem; border: 1px solid var(--head); border-radius: 10px; background: var(--head); color: #fff; font: inherit; font-size: .9rem; font-weight: 600; white-space: nowrap; cursor: pointer; touch-action: manipulation; transition: background .15s, border-color .15s; }
+.cdc-fig .go svg { width: 11px; height: 11px; flex: none; }
+.cdc-fig .go.hot { background: var(--cobalt); border-color: var(--cobalt); }
+@media (hover: hover) { .cdc-fig .go:hover { background: var(--cobalt2); border-color: var(--cobalt2); } }
+.cdc-fig .hint { margin: .55rem 0 0; font-size: .84rem; line-height: 1.5; color: var(--muted); }
+.cdc-fig .lg { display: flex; flex-wrap: wrap; gap: .25rem 1.15rem; margin-bottom: .55rem; font-size: .84rem; color: var(--ink2); }
+.cdc-fig .lg > span { display: inline-flex; align-items: center; gap: .42rem; }
+.cdc-fig .lg i { flex: none; width: 11px; height: 11px; border-radius: 3px; background: var(--inactive); }
+.cdc-fig .lg i.ref { background: var(--tealInk); }
+.cdc-fig .lg i.tgt { background: var(--cobalt); }
+.cdc-fig .lg i.al { background: var(--p75); }
+.cdc-fig .lg i.thr { width: 18px; height: 0; border-top: 2.2px solid var(--p75); border-radius: 0; background: none; }
+.cdc-fig .lg i.cur { width: 18px; height: 0; border-top: 1.9px solid var(--ink2); border-radius: 0; background: none; }
+.cdc-fig .lg i.mean { width: 18px; height: 0; border-top: 2px solid var(--teal); border-radius: 0; background: none; }
+.cdc-fig .lg i.tht { width: 18px; height: 0; border-top: 1.6px dashed var(--head); border-radius: 0; background: none; }
+.cdc-fig .lg i.tru { background: #{rgba($ox-blue, .16)}; }
+.cdc-fig .lg i.usual { width: 18px; height: 0; border-top: 1.6px solid var(--muted); border-radius: 0; background: none; }
+
+.cdc-fig .band { fill: #{rgba($c-i-line, .15)}; }
+.cdc-fig .col { fill: #{rgba($cobalt, .1)}; }
+.cdc-fig .true { fill: #{rgba($ox-blue, .1)}; }
+.cdc-fig .truth { stroke: var(--head); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.cdc-fig .est { stroke: var(--p75); stroke-width: 2; }
+.cdc-fig .dot { fill: var(--p75); fill-opacity: .42; }
+.cdc-fig .al { fill: var(--p75); }
+.cdc-fig .thr { fill: none; stroke: var(--p75); stroke-width: 2.1; stroke-linejoin: round; stroke-linecap: round; }
+.cdc-fig .usual { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-linejoin: round; }
+.cdc-fig .lead { fill: none; stroke: var(--p75); stroke-width: 1; }
+.cdc-fig .under { fill: none; stroke: #fff; stroke-width: 4.6; stroke-linejoin: round; stroke-linecap: round; }
+.cdc-fig .under:has(+ .usual) { stroke-width: 3.2; }
+.cdc-fig .refs { fill: #{rgba($c-aux-ink, .78)}; }
+.cdc-fig .frm { fill: none; stroke: var(--tealInk); stroke-width: 1.2; stroke-linejoin: round; }
+.cdc-fig .tcell { fill: var(--cobalt); stroke: #fff; stroke-width: 1; }
+.cdc-fig .tgtb { fill: var(--cobalt); }
+.cdc-fig .tri { fill: var(--cobalt); stroke: #fff; stroke-width: 3; paint-order: stroke; stroke-linejoin: round; }
+.cdc-fig .now { stroke: var(--cobalt); stroke-width: 2; }
+.cdc-fig .sd0 { fill: #{rgba($c-aux-line, .13)}; }
+.cdc-fig .sd1 { fill: #{rgba($c-aux-line, .26)}; }
+.cdc-fig .lab.tgt { fill: var(--cobalt); }
+.cdc-fig .ax.q75, .cdc-fig .ax .q75 { fill: var(--p75ink); font-weight: 600; }
+.cdc-fig .ax.zero { fill: var(--muted); opacity: .6; }
+
+// ---- Màn hình hẹp: hình nằm ngay dưới các nút, bên dưới là hàng số của bảy bước và lời giải thích.
+// Lời giải thích dài ngắn khác nhau, để ở dưới thì hình không bị đẩy lên xuống khi đang chạy. ----
+@media (min-width: 900px) {
+  .cdc-fig .side { min-height: 41.6rem; }               // bằng bước dài nhất, để khung không đổi chiều cao khi chuyển bước
+}
+@media (max-width: 899px) {
+  .cdc-fig .hd { flex-direction: column; align-items: flex-start; }      // kết quả luôn nằm dưới tên hình, để hình không bị đẩy lên xuống
+  .cdc-fig { display: flex; flex-direction: column; align-items: stretch; gap: .7rem; padding: 1rem .9rem .9rem; }
+  .cdc-fig .side { display: contents; }
+  .cdc-fig .btns { order: 1; }
+  .cdc-fig .wk { order: 2; }
+  .cdc-fig .stage { order: 3; }
+  .cdc-fig .algo { order: 4; display: grid; grid-template-columns: repeat(7, 1fr); margin: 0; }
+  .cdc-fig .st { display: contents; }
+  .cdc-fig .st-h { grid-row: 1; grid-template-columns: 1fr; justify-items: center; min-height: 40px; }
+  .cdc-fig .st .n { width: 1.8rem; height: 1.8rem; font-size: .86rem; }
+  .cdc-fig .st .nm, .cdc-fig .st .out { display: none; }
+  .cdc-fig .st-b { grid-row: 2; grid-column: 1 / -1; display: none; }
+  .cdc-fig .st.on .st-b { display: block; }
+  .cdc-fig .st-in { padding: .35rem .1rem 0; }
+  .cdc-fig .st-t { display: block; font-size: 1rem; font-weight: 600; color: var(--head); }
+}
+@media (max-width: 599px) {
+  .cdc-fig .st-in pre { display: none; }                 // code đầy đủ có ở ngay dưới hình
+  .cdc-fig .stage .lab { font-size: 11.5px; }
+  #viz-cdc-rki .pill, #viz-cdc-bayes .pill { width: 100%; min-height: calc(2.8em + .64rem + 2px); }    // luôn đủ chỗ cho hai dòng chữ
+}
+@media (max-width: 479px) {
+  #viz-cdc-shift .ctl .wk .k { display: none; }         // nhường chỗ cho thanh trượt
+}
+@media (max-width: 379px) {
+  .cdc-fig .btns button { font-size: .85rem; gap: .35rem; padding-inline: .3rem; }
+  #viz-cdc-shift .pill { width: 100%; min-height: calc(2.8em + .64rem + 2px); }
+}
+@media (pointer: coarse) {
+  .cdc-fig .btns button, .cdc-fig .go { min-height: 44px; }
+  .cdc-fig .step { width: 2.6rem; height: 2.6rem; }
+  .cdc-fig .rng { height: 44px; }
+  .cdc-fig .rng::-webkit-slider-thumb { width: 26px; height: 26px; margin-top: -10.5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cdc-fig * { transition: none !important; }
+}
