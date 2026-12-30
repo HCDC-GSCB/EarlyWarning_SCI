@@ -425,7 +425,7 @@ for (yr in test_years) {
     arrange(Epi_Week) %>%
     pull(mean_cases)
 
-  pad_cases_k <- c(norm_wk_mean_k, w1_15_2016)
+  pad_cases_k <- c(norm_wk_mean_k[1:37], w1_15_2016)
   eval_range_pad <- ((n_norm_k + 1L) * 52L + 1L):((n_norm_k + 2L) * 52L)
   sts_pad <- sts(observed = c(pad_cases_k, obs_hist), start = c(1, 1), frequency = 52)
   dp_pad  <- sts2disProg(sts_pad)
